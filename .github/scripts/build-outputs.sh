@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Build every target in $TARGETS_JSON for $SYSTEM. On failure, write the
+# failed target list to the `failed` step output and exit 1 (the caller's
+# triage steps then run). All flake inputs are public; no git auth needed.
+set -uo pipefail
+
+failed_build=()
+
+# A nixosModule cannot be built directly; instantiate it in a minimal NixOS
+# system and build that system's toplevel.
+build_module() {
+  local mod="$1"
+  echo "::group::nix build: nixosModules.${mod} (as nixos toplevel)"
+  local expr_file
+  expr_file="$(mktemp /tmp/build-module-XXXXXX.nix)"
+  cat > "$expr_file" <<EOF
+let
+  flake = builtins.getFlake "path:${PWD}";
+  lib = flake.inputs."nixpkgs-26_05".lib;
+in
+(lib.nixosSystem {
+  modules = [
+    flake.nixosModules."${mod}"
+    {
+      system.stateVersion = "26.05";
+      fileSystems."/".device = "/dev/null";
+    }
+  ];
+}).config.system.build.toplevel
+EOF
+  nix build \
+    --impure \
+    --no-link \
+    --keep-going \
+    --print-build-logs \
+    --accept-flake-config \
+    -f "$expr_file" \
+  || failed_build+=("nixosModules.${mod}")
+  echo "::endgroup::"
+}
+
+build_formatter() {
+  echo "::group::nix build: formatter.${SYSTEM}"
+  nix build \
+    ".#formatter.${SYSTEM}" \
+    --keep-going \
+    --print-build-logs \
+    --accept-flake-config \
+    --out-link "result-fmt-${SYSTEM}" \
+  || failed_build+=("formatter.${SYSTEM}")
+  echo "::endgroup::"
+}
+
+while IFS=$'\t' read -r kind name; do
+  case "$kind" in
+    nixosModules)
+      build_module "$name"
+      ;;
+    formatter)
+      [[ "$name" == "true" ]] || continue
+      build_formatter
+      ;;
+    *)
+      echo "::warning::Unknown target kind '${kind}', skipping '${name}'"
+      ;;
+  esac
+done < <(printf '%s' "$TARGETS_JSON" | jq -r '
+  .[] | to_entries[]
+  | .key as $k
+  | (if (.value | type) == "array" then .value[] else "true" end)
+  | [$k, .] | @tsv
+')
+
+if [[ ${#failed_build[@]} -gt 0 ]]; then
+  echo "::error::Build failed for: ${failed_build[*]}"
+  echo "failed=${failed_build[*]}" >> "$GITHUB_OUTPUT"
+  exit 1
+fi

@@ -1,6 +1,16 @@
 {
   description = "x13.me Nix modules flake";
 
+  # Public binary cache for this flake, applied when commands run with
+  # --accept-flake-config. CI pushes build outputs here (see
+  # .github/workflows/nix-build.yml); consumers pull them automatically.
+  nixConfig = {
+    substituters = [ "https://x13.cachix.org" ];
+    trusted-public-keys = [
+      "x13.cachix.org-1:+6Eqv1V8J356Krr1jHrho52ecbP2JzqCClUQPdf6aHU="
+    ];
+  };
+
   inputs = {
     "nixpkgs-26_05" = {
       url = "github:NixOS/nixpkgs/nixos-26.05";

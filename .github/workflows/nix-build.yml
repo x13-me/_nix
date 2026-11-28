@@ -1,0 +1,236 @@
+name: Nix Build
+run-name: "Nix Build [${{ github.event_name }} ${{ github.run_number }}]"
+
+# Every 30 minutes: update flake.lock, build/test every flake output (outputs
+# are pushed to the public x13 cachix cache), and push the updated lockfile
+# back to the repo ONLY IF all builds succeed. On build failure, opencode
+# runs in-flow and opens a PR with a fix for human review.
+# Scheduled runs execute on the default branch.
+#
+# The shell logic lives in .github/scripts/; this file only wires jobs.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update-lockfile:
+    name: Update flake.lock
+    runs-on: ubuntu-26.04
+
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: DeterminateSystems/determinate-nix-action@v3
+        with:
+          # CI pulls from the authenticated cache.x13.me first; the flake's
+          # nixConfig (applied via --accept-flake-config) adds the public
+          # caches for everything else.
+          extra-conf: |
+            substituters = https://${{ secrets.CACHE }}/?priority=100 ${{ vars.SUBSTITUTERS}}
+            trusted-public-keys = ${{ secrets.CACHE_KEY }} ${{ vars.PUBKEYS }}
+            build-dir = /nix/build
+          summarize: false
+
+      - name: Start Magic Nix Cache
+        uses: DeterminateSystems/magic-nix-cache-action@main
+        with:
+          use-flakehub: false
+
+      - name: Update flake.lock
+        id: check
+        run: bash .github/scripts/update-lockfile.sh
+
+      - name: Upload updated flake.lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: flake-lock
+          path: flake.lock
+          retention-days: 1
+
+  generate-matrix:
+    name: Generate build matrix
+    needs: update-lockfile
+    runs-on: ubuntu-26.04
+
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      has_targets: ${{ steps.matrix.outputs.has_targets }}
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install updated flake.lock
+        uses: actions/download-artifact@v4
+        with:
+          name: flake-lock
+          path: ${{ github.workspace }}
+
+      - name: Install Nix
+        uses: DeterminateSystems/determinate-nix-action@v3
+        with:
+          # CI pulls from the authenticated cache.x13.me first; the flake's
+          # nixConfig (applied via --accept-flake-config) adds the public
+          # caches for everything else.
+          extra-conf: |
+            substituters = https://${{ secrets.CACHE }}/?priority=100 ${{ vars.SUBSTITUTERS}}
+            trusted-public-keys = ${{ secrets.CACHE_KEY }} ${{ vars.PUBKEYS }}
+            build-dir = /nix/build
+          summarize: false
+
+      - name: Start Magic Nix Cache
+        uses: DeterminateSystems/magic-nix-cache-action@main
+        with:
+          use-flakehub: false
+
+      - name: Generate matrix
+        id: matrix
+        run: bash .github/scripts/generate-matrix.sh
+
+  build:
+    name: "Build: ${{ matrix.name }}"
+    needs: generate-matrix
+    if: needs.generate-matrix.outputs.has_targets == 'true'
+
+    # contents: write lets the opencode triage step push a fix branch and
+    # open a PR.
+    permissions:
+      contents: write
+
+    strategy:
+      matrix: ${{ fromJson(needs.generate-matrix.outputs.matrix) }}
+      fail-fast: false
+
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - uses: wimpysworld/nothing-but-nix@main
+
+      # Credentials are kept (default persist-credentials: true) so the
+      # opencode triage step can push a fix with the GITHUB_TOKEN.
+      - name: Check out repo
+        uses: actions/checkout@v6
+
+      # Build and test against the exact updated lockfile; it gets pushed by
+      # the push-lockfile job only if these builds succeed.
+      - name: Install updated flake.lock
+        uses: actions/download-artifact@v4
+        with:
+          name: flake-lock
+          path: ${{ github.workspace }}
+
+      # Pull substituters from the x13 caches; pushes go only to cachix (see
+      # the Setup cachix step).
+      - name: Install Nix
+        uses: DeterminateSystems/determinate-nix-action@v3
+        with:
+          # CI pulls from the authenticated cache.x13.me first; the flake's
+          # nixConfig (applied via --accept-flake-config) adds the public
+          # caches for everything else.
+          extra-conf: |
+            substituters = https://${{ secrets.CACHE }}/?priority=100 ${{ vars.SUBSTITUTERS}}
+            trusted-public-keys = ${{ secrets.CACHE_KEY }} ${{ vars.PUBKEYS }}
+            build-dir = /nix/build
+
+      - name: Start Magic Nix Cache
+        uses: DeterminateSystems/magic-nix-cache-action@main
+        with:
+          use-flakehub: false
+
+      # Adds x13.cachix.org as a substituter and, because authToken is set,
+      # installs a post-build-hook that pushes every built output to the cache.
+      - name: Setup cachix
+        uses: cachix/cachix-action@v17
+        with:
+          name: x13
+          authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+
+      - name: Build and test all outputs
+        id: build
+        env:
+          SYSTEM: ${{ matrix.system }}
+          TARGETS_JSON: ${{ toJson(matrix.targets) }}
+        run: bash .github/scripts/build-outputs.sh
+
+      # In-flow failure triage: these steps run while the job is failing,
+      # before it concludes, and run opencode directly in this checkout so it
+      # can diagnose the failure and open a PR with the fix for human review.
+      # The job still ends failed, so the lockfile is NOT pushed; once the PR
+      # is merged, the next scheduled run validates the fix.
+      - name: Setup Bun (for opencode triage)
+        if: failure()
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install opencode CLI
+        if: failure()
+        run: bun install -g --trust @opencode/cli
+
+      # No API token: opencode runs on a free opencode/* model (see
+      # `opencode models`); override with the OPENCODE_MODEL repo var.
+      - name: Diagnose and fix with opencode
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || 'opencode/deepseek-v4.1-flash-free' }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          JOB_NAME: Build ${{ matrix.name }}
+          FAILED_TARGETS: ${{ steps.build.outputs.failed }}
+        run: bash .github/scripts/triage.sh
+
+      - name: Upload opencode triage output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-triage-${{ matrix.name }}
+          path: opencode-output.txt
+          retention-days: 7
+
+  push-lockfile:
+    name: Push lockfile (builds green)
+    needs: [update-lockfile, generate-matrix, build]
+    if: needs.build.result == 'success' && needs.update-lockfile.outputs.changed == 'true'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v6
+
+      - name: Rebase onto latest
+        run: |
+          git fetch origin "${{ github.ref_name }}"
+          git rebase "origin/${{ github.ref_name }}" || true
+
+      - name: Install updated flake.lock
+        uses: actions/download-artifact@v4
+        with:
+          name: flake-lock
+          path: ${{ github.workspace }}
+
+      - name: Commit and push lockfile
+        uses: stefanzweifel/git-auto-commit-action@v7
+        with:
+          commit_message: "lockfile: update"
+          file_pattern: "flake.lock"
+          branch: ${{ github.ref_name }}
