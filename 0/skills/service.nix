@@ -119,6 +119,9 @@ in
     # and gh/git auth off the user's home.
     systemd.user.services.agent-skills = {
       description = "Agent skills install (skills CLI, global scope)";
+      # The CLI shells out to git to clone each source; user units get
+      # only the minimal default PATH, which has no git in it.
+      path = [ pkgs.git ];
       serviceConfig = {
         Type = "oneshot";
         ExecStart = lib.sort lib.lessThan (lib.mapAttrsToList addSource cfg.sources);
