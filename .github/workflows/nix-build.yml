@@ -1,10 +1,11 @@
 name: Nix Build
 run-name: "Nix Build [${{ github.event_name }} ${{ github.run_number }}]"
 
-# Every 30 minutes: update flake.lock, build/test every flake output (outputs
-# are pushed to the public x13 cachix cache), and push the updated lockfile
-# back to the repo ONLY IF all builds succeed. On build failure, opencode
-# runs in-flow and opens a PR with a fix for human review.
+# Every 30 minutes: run the shipped projects' updaters + update flake.lock,
+# build/test every flake output (outputs are pushed to the public x13 cachix
+# cache), and push the updated lockfile/versions back to the repo ONLY IF all
+# builds succeed. On build failure, opencode runs in-flow and opens a PR with
+# a fix for human review.
 # Scheduled runs execute on the default branch.
 #
 # The shell logic lives in .github/scripts/; this file only wires jobs.
@@ -52,11 +53,13 @@ jobs:
         id: check
         run: bash .github/scripts/update-lockfile.sh
 
-      - name: Upload updated flake.lock
+      - name: Upload updated flake.lock and pkgs
         uses: actions/upload-artifact@v4
         with:
-          name: flake-lock
-          path: flake.lock
+          name: ci-updates
+          path: |
+            flake.lock
+            pkgs
           retention-days: 1
 
   generate-matrix:
@@ -74,10 +77,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install updated flake.lock
+      - name: Install updated flake.lock and pkgs
         uses: actions/download-artifact@v4
         with:
-          name: flake-lock
+          name: ci-updates
           path: ${{ github.workspace }}
 
       - name: Install Nix
@@ -127,10 +130,10 @@ jobs:
 
       # Build and test against the exact updated lockfile; it gets pushed by
       # the push-lockfile job only if these builds succeed.
-      - name: Install updated flake.lock
+      - name: Install updated flake.lock and pkgs
         uses: actions/download-artifact@v4
         with:
-          name: flake-lock
+          name: ci-updates
           path: ${{ github.workspace }}
 
       # Pull substituters from the x13 caches; pushes go only to cachix (see
@@ -222,15 +225,15 @@ jobs:
           git fetch origin "${{ github.ref_name }}"
           git rebase "origin/${{ github.ref_name }}" || true
 
-      - name: Install updated flake.lock
+      - name: Install updated flake.lock and pkgs
         uses: actions/download-artifact@v4
         with:
-          name: flake-lock
+          name: ci-updates
           path: ${{ github.workspace }}
 
-      - name: Commit and push lockfile
+      - name: Commit and push lockfile + package versions
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
-          commit_message: "lockfile: update"
-          file_pattern: "flake.lock"
+          commit_message: "ci: update lockfile and shipped package versions"
+          file_pattern: "flake.lock pkgs"
           branch: ${{ github.ref_name }}

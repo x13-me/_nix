@@ -21,10 +21,6 @@
     "nixpkgs-unstable" = {
       url = "github:NixOS/nixpkgs/nixos-unstable";
     };
-    adnauseam = {
-      inputs.nixpkgs.follows = "nixpkgs-26_05";
-      url = "github:x13-me/AdNauseam-nix-store";
-    };
     arbel-ssh-askpass = {
       inputs.nixpkgs.follows = "nixpkgs-unstable";
       url = "git+https://forgejo.spacetime.technology/arbel/ssh-askpass";
@@ -39,9 +35,6 @@
     };
     determinate = {
       url = "https://flakehub.com/f/DeterminateSystems/determinate/*";
-    };
-    helium-nix = {
-      url = "https://flakehub.com/f/x/helium-nix/*";
     };
     home-manager = {
       inputs.nixpkgs.follows = "nixpkgs-26_05";
@@ -96,40 +89,83 @@
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
 
-      modNames = [
-        "eternal-terminal"
-        "helium"
-        "nixpkgs/26/05"
-        # "nixpkgs/26/11"
-        "nixpkgs/unstable"
-        "users"
-        "x"
-        "yubikey-touch-detector"
-      ];
+      # Modules live in ./0 as <name>/default.nix; nested dirs give nested
+      # names (e.g. "nixpkgs/26/05"). Any directory containing a default.nix
+      # is a module. Path components starting with "_" are skipped (parked
+      # modules, e.g. 0/nixpkgs/26/_11). Cross-module dependencies are plain
+      # imports inside the module files (0/helium imports ../x and
+      # ../adnauseam) — no per-name special cases here.
+      discover =
+        base: prefix:
+        let
+          entries = builtins.readDir base;
+          names = builtins.filter (n: !(nixpkgs.lib.hasPrefix "_" n)) (
+            builtins.attrNames entries
+          );
+        in
+        nixpkgs.lib.concatMap (
+          name:
+          let
+            path = base + "/${name}";
+          in
+          if entries.${name} == "directory" then
+            if builtins.pathExists (path + "/default.nix") then
+              [ (prefix + name) ]
+            else
+              discover path (prefix + name + "/")
+          else
+            [ ]
+        ) names;
+
+      modNames = discover ./0 "";
 
       mkMod = modName: {
-        imports =
-          nixpkgs.lib.optionals (modName != "x") [ ./0/x ]
-          ++ nixpkgs.lib.optionals (modName == "helium") [
-            inputs.adnauseam.nixosModules.default
-          ]
-          ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ [ ./0/${modName} ];
         _module.args = {
           _inputs = inputs;
         };
       };
 
       modules = nixpkgs.lib.genAttrs modNames mkMod;
+
+      # Packages shipped by this flake live in ./pkgs, one file per project,
+      # each a function { pkgs, system, lib } returning an attrset of
+      # derivations. Drop a file in to ship another project.
+      pkgsFiles = map (f: ./pkgs + "/${f}") (
+        nixpkgs.lib.filter (
+          f: nixpkgs.lib.hasSuffix ".nix" f && !(nixpkgs.lib.hasSuffix "-versions.nix" f)
+        ) (builtins.attrNames (builtins.readDir ./pkgs))
+      );
+
+      mkPackages =
+        pkgs: system:
+        nixpkgs.lib.foldl' (
+          acc: file: acc // (import file { inherit pkgs system; lib = pkgs.lib; })
+        ) { } pkgsFiles;
+
+      # Overlay adding the shipped packages to nixpkgs.
+      overlay = final: prev: mkPackages prev prev.stdenv.hostPlatform.system;
+
+      # Module that only adds the shipped packages to nixpkgs, for consumers
+      # who don't want the mega-module (nixosModules.default).
+      overlayModule = { ... }: {
+        nixpkgs.overlays = [ overlay ];
+      };
     in
     {
       nixosModules = modules // {
+        overlay = overlayModule;
         default = {
-          imports = [ inputs.adnauseam.nixosModules.default ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
           _module.args = {
             _inputs = inputs;
           };
         };
       };
+
+      packages = forAllSystems (system: mkPackages nixpkgs.legacyPackages.${system} system);
+
+      overlays.default = overlay;
 
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt-tree);
     };

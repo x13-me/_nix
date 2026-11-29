@@ -1,25 +1,5 @@
 {
   "nodes": {
-    "adnauseam": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs-26_05"
-        ]
-      },
-      "locked": {
-        "lastModified": 1794654308,
-        "narHash": "sha256-xlkgGkHmQKSPGniPc5+s5mPzprTw/F8pc5/Tchoknqw=",
-        "owner": "x13-me",
-        "repo": "AdNauseam-nix-store",
-        "rev": "2ebbf3fa79d946e67e1246e3278c1f97b37f4987",
-        "type": "github"
-      },
-      "original": {
-        "owner": "x13-me",
-        "repo": "AdNauseam-nix-store",
-        "type": "github"
-      }
-    },
     "arbel-ssh-askpass": {
       "inputs": {
         "flake-parts": "flake-parts",
@@ -517,23 +497,6 @@
         "url": "https://flakehub.com/f/cachix/git-hooks.nix/0.1.941"
       }
     },
-    "helium-nix": {
-      "inputs": {
-        "nixpkgs": "nixpkgs_3"
-      },
-      "locked": {
-        "lastModified": 1785963172,
-        "narHash": "sha256-QLtw0cO6ZsMhkp1gFxCSpz//VVe5l6KkrmF6srKWWME=",
-        "rev": "2f948365a40872b2bd7a683bb1433291d1f97ceb",
-        "revCount": 96,
-        "type": "tarball",
-        "url": "https://api.flakehub.com/f/pinned/x/helium-nix/0.1.96%2Brev-2f948365a40872b2bd7a683bb1433291d1f97ceb/019fd3b3-f3a0-7bf1-848c-1c1ad0f1b363/source.tar.gz"
-      },
-      "original": {
-        "type": "tarball",
-        "url": "https://flakehub.com/f/x/helium-nix/%2A"
-      }
-    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -620,7 +583,7 @@
     },
     "nh": {
       "inputs": {
-        "nixpkgs": "nixpkgs_4"
+        "nixpkgs": "nixpkgs_3"
       },
       "locked": {
         "lastModified": 1794467389,
@@ -661,7 +624,7 @@
     },
     "nix-post-build-hook-queue": {
       "inputs": {
-        "nixpkgs": "nixpkgs_5",
+        "nixpkgs": "nixpkgs_4",
         "treefmt": "treefmt"
       },
       "locked": {
@@ -703,7 +666,7 @@
     },
     "nixos-hardware": {
       "inputs": {
-        "nixpkgs": "nixpkgs_6"
+        "nixpkgs": "nixpkgs_5"
       },
       "locked": {
         "lastModified": 1795505195,
@@ -723,7 +686,7 @@
     "nixos-wsl": {
       "inputs": {
         "flake-compat": "flake-compat_4",
-        "nixpkgs": "nixpkgs_7"
+        "nixpkgs": "nixpkgs_6"
       },
       "locked": {
         "lastModified": 1779702950,
@@ -909,22 +872,6 @@
         "type": "github"
       }
     },
-    "nixpkgs_10": {
-      "locked": {
-        "lastModified": 1791048980,
-        "narHash": "sha256-KgItSKML8Xvte0B7/uGnBDsYzSnnKHcOaiUbgWBXLXw=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "a7868a727837f3c09cee2ce0ca671c76b1589fed",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "ref": "nixos-unstable",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
     "nixpkgs_2": {
       "locked": {
         "lastModified": 1794042290,
@@ -941,22 +888,6 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1785828668,
-        "narHash": "sha256-8fsyqeO+mJqvIzeO4xIpgJe/f7MTbbVTEC6RT6WSXNs=",
-        "owner": "nixos",
-        "repo": "nixpkgs",
-        "rev": "e72e4f299401a3689d4b3d5fc6496b11db7064eb",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nixos",
-        "ref": "nixos-unstable",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
-    "nixpkgs_4": {
-      "locked": {
         "lastModified": 1794042290,
         "narHash": "sha256-VZ8WvA9m3XN36juXyg/GwbDRU2OezOHJlXpJCXkccv0=",
         "rev": "f4a03c008967841f2a0b3cb7c436fc6fc31671f6",
@@ -968,7 +899,7 @@
         "url": "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst"
       }
     },
-    "nixpkgs_5": {
+    "nixpkgs_4": {
       "locked": {
         "lastModified": 1795234589,
         "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
@@ -984,7 +915,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_6": {
+    "nixpkgs_5": {
       "locked": {
         "lastModified": 1789546076,
         "narHash": "sha256-vWkSk5bbfTqdtMoSgD9FshACO8JCvXTFi+3cqEp0mH0=",
@@ -997,7 +928,7 @@
         "url": "https://channels.nixos.org/nixos-unstable/nixexprs.tar.xz"
       }
     },
-    "nixpkgs_7": {
+    "nixpkgs_6": {
       "locked": {
         "lastModified": 1776169885,
         "narHash": "sha256-l/iNYDZ4bGOAFQY2q8y5OAfBBtrDAaPuRQqWaFHVRXM=",
@@ -1013,7 +944,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_8": {
+    "nixpkgs_7": {
       "locked": {
         "lastModified": 1795249095,
         "narHash": "sha256-8JDgyVvWUZg5m9hNlL8Ge9aT647ng3Ukc8NPMiKNTPQ=",
@@ -1029,7 +960,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_9": {
+    "nixpkgs_8": {
       "locked": {
         "lastModified": 1782959384,
         "narHash": "sha256-xnJJk+ct+D2+wdRxj1wk36w5zV9RVESwRqcklPdt3fM=",
@@ -1045,11 +976,27 @@
         "type": "github"
       }
     },
+    "nixpkgs_9": {
+      "locked": {
+        "lastModified": 1791048980,
+        "narHash": "sha256-KgItSKML8Xvte0B7/uGnBDsYzSnnKHcOaiUbgWBXLXw=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "a7868a727837f3c09cee2ce0ca671c76b1589fed",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "numtide-llm-agents": {
       "inputs": {
         "bun2nix": "bun2nix",
         "flake-parts": "flake-parts_4",
-        "nixpkgs": "nixpkgs_8",
+        "nixpkgs": "nixpkgs_7",
         "systems": "systems_5",
         "treefmt-nix": "treefmt-nix_2"
       },
@@ -1124,7 +1071,7 @@
     "picoforge": {
       "inputs": {
         "flake-parts": "flake-parts_5",
-        "nixpkgs": "nixpkgs_9"
+        "nixpkgs": "nixpkgs_8"
       },
       "locked": {
         "lastModified": 1794159079,
@@ -1164,12 +1111,10 @@
     },
     "root": {
       "inputs": {
-        "adnauseam": "adnauseam",
         "arbel-ssh-askpass": "arbel-ssh-askpass",
         "armbian-kernel": "armbian-kernel",
         "atuin": "atuin",
         "determinate": "determinate",
-        "helium-nix": "helium-nix",
         "home-manager": "home-manager",
         "nh": "nh",
         "nix-post-build-hook-queue": "nix-post-build-hook-queue",
@@ -1395,7 +1340,7 @@
       "inputs": {
         "crane": "crane_2",
         "flake-parts": "flake-parts_7",
-        "nixpkgs": "nixpkgs_10",
+        "nixpkgs": "nixpkgs_9",
         "rust-overlay": "rust-overlay"
       },
       "locked": {

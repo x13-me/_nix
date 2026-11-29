@@ -3,6 +3,8 @@ let
   enable = (config.x.isGraphical && config.x.isPhysical);
 in
 {
+  imports = [ ../x ];
+
   programs = {
     yubikey-touch-detector = {
       enable = enable;

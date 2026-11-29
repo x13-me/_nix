@@ -6,6 +6,19 @@ set -uo pipefail
 
 failed_build=()
 
+build_one() {
+  local attr="$1" label="$2"
+  echo "::group::nix build: ${attr}"
+  nix build \
+    ".#${attr}" \
+    --keep-going \
+    --print-build-logs \
+    --accept-flake-config \
+    --out-link "result-${label}" \
+  || failed_build+=("$label")
+  echo "::endgroup::"
+}
+
 # A nixosModule cannot be built directly; instantiate it in a minimal NixOS
 # system and build that system's toplevel.
 build_module() {
@@ -39,26 +52,23 @@ EOF
   echo "::endgroup::"
 }
 
-build_formatter() {
-  echo "::group::nix build: formatter.${SYSTEM}"
-  nix build \
-    ".#formatter.${SYSTEM}" \
-    --keep-going \
-    --print-build-logs \
-    --accept-flake-config \
-    --out-link "result-fmt-${SYSTEM}" \
-  || failed_build+=("formatter.${SYSTEM}")
-  echo "::endgroup::"
-}
-
 while IFS=$'\t' read -r kind name; do
   case "$kind" in
+    packages)
+      build_one "packages.${SYSTEM}.${name}" "pkg-${name}"
+      ;;
+    devShells)
+      build_one "devShells.${SYSTEM}.${name}" "shell-${name}"
+      ;;
+    checks)
+      build_one "checks.${SYSTEM}.${name}" "check-${name}"
+      ;;
     nixosModules)
       build_module "$name"
       ;;
     formatter)
       [[ "$name" == "true" ]] || continue
-      build_formatter
+      build_one "formatter.${SYSTEM}" "fmt-${SYSTEM}"
       ;;
     *)
       echo "::warning::Unknown target kind '${kind}', skipping '${name}'"
