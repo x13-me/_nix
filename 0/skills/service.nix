@@ -122,6 +122,15 @@ in
       # The CLI shells out to git to clone each source; user units get
       # only the minimal default PATH, which has no git in it.
       path = [ pkgs.git ];
+      # Every source is a public repo, so the clones need no git config.
+      # Both config layers rewrite https://github.com/ to git@github.com:
+      # (SSH), which is fatal in a headless unit: no ssh binary on the
+      # unit PATH, and SSH auth would need the FIDO2 key's touch, which
+      # no timer can provide. Neutralize both for this unit only.
+      environment = {
+        GIT_CONFIG_GLOBAL = "/dev/null";
+        GIT_CONFIG_NOSYSTEM = "1";
+      };
       serviceConfig = {
         Type = "oneshot";
         ExecStart = lib.sort lib.lessThan (lib.mapAttrsToList addSource cfg.sources);
