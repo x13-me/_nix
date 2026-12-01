@@ -14,8 +14,8 @@ let
     in
     pkg.overrideAttrs (old: {
       postPatch = (old.postPatch or "") + ''
-        substituteInPlace notifier/libnotify.go --replace-fail 'AppName: "yubikey-touch-detector"' 'AppName: "human-required"'
-        substituteInPlace notifier/libnotify.go --replace-fail 'AppIcon: "yubikey-touch-detector"' 'AppIcon: "human-required"'
+        substituteInPlace notifier/libnotify.go --replace-fail 'AppName: "yubikey-touch-detector"' 'AppName: "human required"'
+        substituteInPlace notifier/libnotify.go --replace-fail 'AppIcon: "yubikey-touch-detector"' 'AppIcon: "human required"'
       '';
     });
 in
@@ -39,8 +39,8 @@ in
       services = {
         yubikey-touch-detector = lib.mkIf enable {
           environment = {
-            YUBIKEY_TOUCH_DETECTOR_NOTIFY_TITLE = "Verification required for {{.Reasons}}";
-            YUBIKEY_TOUCH_DETECTOR_NOTIFY_BODY = "Touch token to approve";
+            YUBIKEY_TOUCH_DETECTOR_NOTIFY_TITLE = "verification required for {{.Reasons}}";
+            YUBIKEY_TOUCH_DETECTOR_NOTIFY_BODY = "touch token to approve";
           };
         };
       };
