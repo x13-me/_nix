@@ -121,12 +121,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
 
     steps:
-      - uses: wimpysworld/nothing-but-nix@v12
-
-      # Credentials are kept (default persist-credentials: true) so the
-      # opencode triage step can push a fix with the GITHUB_TOKEN.
+      # Check out first: failure triage runs in this checkout, so it must
+      # exist even when the cleanup step below fails. Credentials are kept
+      # (default persist-credentials: true) so triage can push a fix.
       - name: Check out repo
         uses: actions/checkout@v6
+
+      - uses: x13-me/nothing-but-nix@fix/authenticated-rmz-download
 
       # Build and test against the exact updated lockfile; it gets pushed by
       # the push-lockfile job only if these builds succeed.
