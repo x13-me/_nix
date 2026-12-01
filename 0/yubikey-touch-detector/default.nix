@@ -9,7 +9,15 @@ let
   enable = (config.x.isGraphical && config.x.isPhysical);
   # 26.05 pins 1.13.0, which lacks YUBIKEY_TOUCH_DETECTOR_NOTIFY_TITLE/BODY (added in 1.14)
   ytd =
-    _inputs."nixpkgs-unstable".legacyPackages.${pkgs.stdenv.hostPlatform.system}.yubikey-touch-detector;
+    let
+      pkg = _inputs."nixpkgs-unstable".legacyPackages.${pkgs.stdenv.hostPlatform.system}.yubikey-touch-detector;
+    in
+    pkg.overrideAttrs (old: {
+      postPatch = (old.postPatch or "") + ''
+        substituteInPlace notifier/libnotify.go --replace-fail 'AppName: "yubikey-touch-detector"' 'AppName: "human-required"'
+        substituteInPlace notifier/libnotify.go --replace-fail 'AppIcon: "yubikey-touch-detector"' 'AppIcon: "human-required"'
+      '';
+    });
 in
 {
   imports = [ ../x ];
