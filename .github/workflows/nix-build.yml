@@ -121,7 +121,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
 
     steps:
-      - uses: wimpysworld/nothing-but-nix@main
+      - uses: wimpysworld/nothing-but-nix@v12
 
       # Credentials are kept (default persist-credentials: true) so the
       # opencode triage step can push a fix with the GITHUB_TOKEN.
