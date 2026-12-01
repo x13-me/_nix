@@ -4,10 +4,11 @@
   # Public binary cache for this flake, applied when commands run with
   # --accept-flake-config. CI pushes build outputs here (see
   # .github/workflows/nix-build.yml); consumers pull them automatically.
-  # Use the `extra-*` forms: plain `substituters`/`trusted-public-keys` REPLACE
-  # the global config, which drops cache.nixos.org (and CI's authenticated
-  # cache) and forces everything to be rebuilt from source, including source
-  # tarballs fetched from flaky upstreams.
+  # Use the `extra-*` forms so this augments, rather than replaces, the
+  # caches and keys already configured by Nix/CI. Overriding `substituters`
+  # and `trusted-public-keys` here discards cache.nixos.org and the CI
+  # caches, which makes every dependency rebuild from source (and fails
+  # on unbootstrappable inputs).
   nixConfig = {
     extra-substituters = [ "https://x13.cachix.org" ];
     extra-trusted-public-keys = [
