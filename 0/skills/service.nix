@@ -150,7 +150,12 @@ in
       };
     };
 
-    # Keep the user manager running headless so the timer fires.
-    users.users.${cfg.user}.linger = true;
+    # Keep the user manager running headless so the timer fires. Recent
+    # nixpkgs requires an explicit account type whenever a user is declared;
+    # use a weak default so real host configs can override it.
+    users.users.${cfg.user} = {
+      isNormalUser = lib.mkDefault true;
+      linger = true;
+    };
   };
 }

@@ -35,8 +35,12 @@ in
   modules = [
     flake.nixosModules."${mod}"
     {
+      nixpkgs.hostPlatform = builtins.currentSystem;
       system.stateVersion = "26.05";
       fileSystems."/".device = "/dev/null";
+      fileSystems."/".fsType = "ext4";
+      boot.loader.grub.enable = false;
+      boot.loader.grub.device = "/dev/null";
     }
   ];
 }).config.system.build.toplevel
