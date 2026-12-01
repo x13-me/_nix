@@ -109,10 +109,11 @@ jobs:
     needs: generate-matrix
     if: needs.generate-matrix.outputs.has_targets == 'true'
 
-    # contents: write lets the opencode triage step push a fix branch and
-    # open a PR.
+    # contents: write lets triage push a fix branch; pull-requests: write
+    # lets it open the PR itself.
     permissions:
       contents: write
+      pull-requests: write
 
     strategy:
       matrix: ${{ fromJson(needs.generate-matrix.outputs.matrix) }}
