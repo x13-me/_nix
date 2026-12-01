@@ -9,6 +9,11 @@ set -euo pipefail
 
 for updater in .github/scripts/update-*.sh; do
   [[ -e "$updater" ]] || continue
+  # This driver matches update-*.sh too; never run it as an updater or the
+  # loop recurses into itself until the job times out.
+  if [[ "$updater" == */update-lockfile.sh ]]; then
+    continue
+  fi
   echo "::group::running $updater"
   bash "$updater" || echo "::warning::$updater failed"
   echo "::endgroup::"
