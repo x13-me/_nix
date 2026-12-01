@@ -1,12 +1,14 @@
 {
   description = "x13.me Nix modules flake";
 
-  # Public binary cache for this flake, applied when commands run with
-  # --accept-flake-config. CI pushes build outputs here (see
+  # Public binary cache for this flake, appended when commands run with
+  # --accept-flake-config. `extra-*` is load-bearing: plain substituters/
+  # trusted-public-keys would REPLACE the CI-configured caches and keys and
+  # force a source bootstrap. CI pushes build outputs here (see
   # .github/workflows/nix-build.yml); consumers pull them automatically.
   nixConfig = {
-    substituters = [ "https://x13.cachix.org" ];
-    trusted-public-keys = [
+    extra-substituters = [ "https://x13.cachix.org" ];
+    extra-trusted-public-keys = [
       "x13.cachix.org-1:+6Eqv1V8J356Krr1jHrho52ecbP2JzqCClUQPdf6aHU="
     ];
   };
