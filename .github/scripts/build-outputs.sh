@@ -37,6 +37,12 @@ in
     {
       system.stateVersion = "26.05";
       fileSystems."/".device = "/dev/null";
+      fileSystems."/".fsType = "ext4";
+      boot.loader.grub.devices = [ "/dev/null" ];
+      users.users.user.isNormalUser = true;
+      users.users.user.group = "user";
+      users.groups.user = {};
+      nixpkgs.hostPlatform = "x86_64-linux";
     }
   ];
 }).config.system.build.toplevel
