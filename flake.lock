@@ -71,11 +71,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796270736,
-        "narHash": "sha256-KxbLQKZX3R5XDUt1U9PLNticrmqPUFJVx0yz9Q/ZeSM=",
+        "lastModified": 1796368067,
+        "narHash": "sha256-BrzFCr/3vb8Kf/kgcfRbHrLZBWFiRQvc5bBGhUhxT2Q=",
         "owner": "atuinsh",
         "repo": "atuin",
-        "rev": "ab92b7cd0a2057fb500b089b122d27b91316e333",
+        "rev": "36cf115b8b89660e46ca34aa1fd1344bb0b25d59",
         "type": "github"
       },
       "original": {
@@ -995,11 +995,11 @@
         "systems": "systems_5"
       },
       "locked": {
-        "lastModified": 1796228076,
-        "narHash": "sha256-VmjLkxjpC5WDZUTiiKrlcMi6GQfKtS0uhcdm311QVrY=",
+        "lastModified": 1796329380,
+        "narHash": "sha256-1EucZyuO+EhI1OxoDvDJxL9dv7p+XvJdpcUV91kf5D8=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "d029fc76ac85d2ac50c66975edbc2bda5a76f36c",
+        "rev": "6a857f7c6d24407ac519eb96cbce9e198db4894b",
         "type": "github"
       },
       "original": {
@@ -1317,11 +1317,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796309442,
-        "narHash": "sha256-dJSqgnoCUR2nqN6Vt2rR19scpic/f04dITkK6KzjDdE=",
+        "lastModified": 1796348381,
+        "narHash": "sha256-R61fiO2gy9el/FzEWj7yoiYzd8dYz56flfr9ScTMcQY=",
         "owner": "zed-industries",
         "repo": "zed",
-        "rev": "59a866484576182a4af3b8b1d42dbb5b2fa70b27",
+        "rev": "e0c88ef2133859cfe0259df9db2b80570588cda4",
         "type": "github"
       },
       "original": {
