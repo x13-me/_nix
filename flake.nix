@@ -101,9 +101,7 @@
         base: prefix:
         let
           entries = builtins.readDir base;
-          names = builtins.filter (n: !(nixpkgs.lib.hasPrefix "_" n)) (
-            builtins.attrNames entries
-          );
+          names = builtins.filter (n: !(nixpkgs.lib.hasPrefix "_" n)) (builtins.attrNames entries);
         in
         nixpkgs.lib.concatMap (
           name:
@@ -142,7 +140,12 @@
       mkPackages =
         pkgs: system:
         nixpkgs.lib.foldl' (
-          acc: file: acc // (import file { inherit pkgs system; lib = pkgs.lib; })
+          acc: file:
+          acc
+          // (import file {
+            inherit pkgs system;
+            lib = pkgs.lib;
+          })
         ) { } pkgsFiles;
 
       # Overlay adding the shipped packages to nixpkgs.
