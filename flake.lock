@@ -1317,11 +1317,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796485090,
-        "narHash": "sha256-+CgGDAKwI6YTg9WwxeaGIttIG7jcZiN1BDGqDGc302U=",
+        "lastModified": 1796502587,
+        "narHash": "sha256-izEmn2xE/809qOB00JOuBfJZ2Y3hJ0ilbqYh/qN38sU=",
         "owner": "zed-industries",
         "repo": "zed",
-        "rev": "56c528cfb6dbde41ff0f84bc202c18ce2b33dac1",
+        "rev": "7c643f4538453dab53a963456a0eed06f12fc8c2",
         "type": "github"
       },
       "original": {
