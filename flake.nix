@@ -123,8 +123,18 @@
 
       modNames = discover ./0 "";
 
+      # Upstream NixOS modules that define the options our local modules
+      # override (currently paseo: enable, package, user, port, settings, ...).
+      # These belong here, where `inputs` is in scope at flake evaluation time:
+      # a module cannot put `_inputs` in its own `imports`, because `_inputs`
+      # comes from `_module.args`, which is derived from `config` and would
+      # recurse while the module list is being built.
+      upstreamModules = [
+        inputs.paseo.nixosModules.default
+      ];
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ upstreamModules ++ [ ./0/${modName} ];
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +175,7 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ] ++ upstreamModules ++ map (modName: ./0/${modName}) modNames;
           _module.args = {
             _inputs = inputs;
           };
