@@ -48,4 +48,7 @@ in
       mistral-vibe = vibe;
     })
   ];
+
+  # The patched vibe pulls in textual-speedups, which is unfree in nixpkgs.
+  nixpkgs.config.allowUnfree = true;
 }

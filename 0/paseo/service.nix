@@ -65,4 +65,7 @@ in
   # with an attrset union, which strips priority markers, so a forced PATH
   # has to be set on the unit itself.
   systemd.services.paseo.environment.PATH = lib.mkForce daemonPath;
+
+  # Evaluating the patched vibe's deps pulls in unfree textual-speedups.
+  nixpkgs.config.allowUnfree = true;
 }

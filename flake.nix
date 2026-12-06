@@ -123,8 +123,17 @@
 
       modNames = discover ./0 "";
 
+      # Wrappers that extend an upstream NixOS module need it imported here,
+      # not from their own `imports`: `_inputs` comes from `_module.args`, and
+      # forcing it while evaluating `imports` recurses through config.
+      upstreamModuleImports = {
+        paseo = [ inputs.paseo.nixosModules.default ];
+      };
+      importsFor = modName: upstreamModuleImports.${modName} or [ ];
+      moduleImports = modName: (importsFor modName) ++ [ ./0/${modName} ];
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ (moduleImports modName);
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +174,7 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ] ++ nixpkgs.lib.concatMap moduleImports modNames;
           _module.args = {
             _inputs = inputs;
           };
