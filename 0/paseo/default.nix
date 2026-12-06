@@ -23,7 +23,9 @@ in
     ./service.nix
   ];
 
-  environment.systemPackages = lib.mkIf installDesktop [ desktopPackage ];
+  environment.systemPackages =
+    lib.optionals config.services.paseo.enable [ pkgs.paseo-tui ]
+    ++ lib.optionals installDesktop [ desktopPackage ];
 
   services.paseo.enable = lib.mkDefault true;
 }
