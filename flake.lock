@@ -995,11 +995,11 @@
         "systems": "systems_5"
       },
       "locked": {
-        "lastModified": 1796484556,
-        "narHash": "sha256-R4Uvap/zZzpK04j11Hav7/0LGcVuazK8O3xNo8ehBDE=",
+        "lastModified": 1796516276,
+        "narHash": "sha256-mts3nBTvzBsejrM6fmyPncH+t1OyYWzuJgO83lHyZfw=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "b424884fefe884b4461d6dec5dba172024d988e1",
+        "rev": "7a638561dda78be8cbd78774ddb0b2d766384142",
         "type": "github"
       },
       "original": {
@@ -1026,6 +1026,26 @@
         "owner": "x13-me",
         "ref": "main",
         "repo": "panafan",
+        "type": "github"
+      }
+    },
+    "paseo": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs-unstable"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796515975,
+        "narHash": "sha256-ACWRkKmm9ZNV9SLvmCIiU6muYK9GFfRwDnkFkSD9l1I=",
+        "owner": "getpaseo",
+        "repo": "paseo",
+        "rev": "705d0e13fb58fd807941574aa3906618ebe83ed1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "getpaseo",
+        "repo": "paseo",
         "type": "github"
       }
     },
@@ -1119,6 +1139,7 @@
         "nixpkgs-unstable": "nixpkgs-unstable",
         "numtide-llm-agents": "numtide-llm-agents",
         "panafan": "panafan",
+        "paseo": "paseo",
         "picoforge": "picoforge",
         "vscode-server": "vscode-server",
         "zeditor": "zeditor"
