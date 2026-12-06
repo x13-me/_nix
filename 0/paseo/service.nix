@@ -10,6 +10,18 @@ let
 
   vibe = _inputs.numtide-llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.mistral-vibe;
 
+  # The upstream nix builds skip dependency patches: --ignore-scripts and no
+  # postinstall in buildPhase, so the renderer's SheetHostScope gets an
+  # undefined provider and crashes with React #130 (getpaseo/paseo#7673).
+  # The upstream fix, applied until it lands.
+  withPatches =
+    pkg:
+    pkg.overrideAttrs (old: {
+      preBuild = "npm run postinstall\n" + (old.preBuild or "");
+    });
+
+  daemonPackage = withPatches _inputs.paseo.packages.${pkgs.stdenv.hostPlatform.system}.default;
+
   daemonPath = lib.concatStringsSep ":" [
     "/home/${cfg.user}/.bun/bin"
     "/home/${cfg.user}/.local/bin"
@@ -23,6 +35,9 @@ let
 in
 {
   services.paseo = {
+    # 500 beats the upstream flake's mkDefault (1000) while a plain host
+    # assignment (100) still wins.
+    package = lib.mkOverride 500 daemonPackage;
     group = lib.mkDefault "users";
     inheritUserEnvironment = lib.mkDefault false;
 

@@ -6,6 +6,14 @@
   ...
 }:
 let
+  # See ./service.nix: the upstream nix desktop crashes on launch with React
+  # #130 until the dependency patches apply (getpaseo/paseo#7673).
+  desktopPackage =
+    (_inputs.paseo.packages.${pkgs.stdenv.hostPlatform.system}.desktop).overrideAttrs
+      (old: {
+        preBuild = "npm run postinstall\n" + (old.preBuild or "");
+      });
+
   installDesktop = config.services.paseo.enable && config.x.isGraphical;
 in
 {
@@ -14,9 +22,7 @@ in
     ./service.nix
   ];
 
-  environment.systemPackages = lib.mkIf installDesktop [
-    _inputs.paseo.packages.${pkgs.stdenv.hostPlatform.system}.desktop
-  ];
+  environment.systemPackages = lib.mkIf installDesktop [ desktopPackage ];
 
   services.paseo.enable = lib.mkDefault true;
 }
