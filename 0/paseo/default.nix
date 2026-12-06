@@ -18,6 +18,9 @@ let
 in
 {
   imports = [
+    # service.nix uses the fixed, overlaid mistral-vibe; without this
+    # import the paseo module alone resolves the unfree nixpkgs one.
+    ../mistral-vibe
     ../x
     ./proxy.nix
     ./service.nix

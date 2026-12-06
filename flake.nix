@@ -123,8 +123,17 @@
 
       modNames = discover ./0 "";
 
+      # Some modules wrap an upstream flake's NixOS module (which declares
+      # their options and service). Those imports live here because a
+      # module cannot reference `_inputs` from its own `imports` list:
+      # that would make module discovery depend on config._module.args and
+      # loop back into evaluation of imports.
+      upstreamModuleImports = {
+        paseo = [ inputs.paseo.nixosModules.default ];
+      };
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ (upstreamModuleImports.${modName} or [ ]) ++ [ ./0/${modName} ];
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +174,11 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [
+            overlayModule
+          ]
+          ++ nixpkgs.lib.concatLists (nixpkgs.lib.attrValues upstreamModuleImports)
+          ++ map (modName: ./0/${modName}) modNames;
           _module.args = {
             _inputs = inputs;
           };
