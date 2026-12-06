@@ -8,7 +8,8 @@
 let
   cfg = config.services.paseo;
 
-  vibe = _inputs.numtide-llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.mistral-vibe;
+  # Fixed acp (see ../mistral-vibe); the overlay attr carries the derivation.
+  vibe = pkgs.mistral-vibe;
 
   # The upstream nix builds skip dependency patches: --ignore-scripts and no
   # postinstall in buildPhase, so the renderer's SheetHostScope gets an

@@ -19,6 +19,7 @@ in
 {
   imports = [
     ../x
+    ./proxy.nix
     ./service.nix
   ];
 
