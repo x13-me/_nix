@@ -19,6 +19,10 @@ in
 {
   imports = [
     ../x
+    # service.nix uses the patched vibe ACP binary from this overlay; without
+    # it, standalone nixosModules.paseo falls back to nixpkgs' mistral-vibe
+    # and its unfree textual-speedups dependency fails evaluation.
+    ../mistral-vibe
     ./proxy.nix
     ./service.nix
   ];

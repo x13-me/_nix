@@ -123,8 +123,18 @@
 
       modNames = discover ./0 "";
 
+      # 0/paseo only defines values for services.paseo.*; the option
+      # declarations (and the daemon unit) come from the upstream flake's
+      # module. It has to be imported here, not from inside 0/paseo's
+      # `imports`, where referencing `_inputs` would recurse through
+      # `_module.args`.
+      paseoModule = inputs.paseo.nixosModules.default;
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports =
+          [ overlayModule ]
+          ++ [ ./0/${modName} ]
+          ++ (if modName == "paseo" then [ paseoModule ] else [ ]);
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +175,7 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames ++ [ paseoModule ];
           _module.args = {
             _inputs = inputs;
           };
