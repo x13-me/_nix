@@ -123,8 +123,16 @@
 
       modNames = discover ./0 "";
 
+      # Upstream NixOS modules that our 0/<name> modules layer on top of.
+      # These must be imported here rather than from 0/paseo: NixOS resolves
+      # `imports` before module args, so referencing `_inputs` there would
+      # recurse infinitely.
+      upstreamImports = {
+        paseo = [ inputs.paseo.nixosModules.default ];
+      };
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ (upstreamImports.${modName} or [ ]) ++ [ ./0/${modName} ];
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +173,12 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [
+            overlayModule
+          ]
+          ++ nixpkgs.lib.concatMap (
+            modName: (upstreamImports.${modName} or [ ]) ++ [ ./0/${modName} ]
+          ) modNames;
           _module.args = {
             _inputs = inputs;
           };

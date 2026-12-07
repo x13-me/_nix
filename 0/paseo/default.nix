@@ -28,4 +28,9 @@ in
     ++ lib.optionals installDesktop [ desktopPackage ];
 
   services.paseo.enable = lib.mkDefault true;
+
+  # vibe-acp (used by the daemon's agent provider) pulls in textual-speedups,
+  # which is marked unfree. Allow just that package so a plain nixosSystem
+  # build of this module doesn't trip nixpkgs' license check.
+  nixpkgs.config.allowUnfreePredicate = pkg: lib.elem (lib.getName pkg) [ "textual-speedups" ];
 }
