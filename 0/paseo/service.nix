@@ -35,6 +35,10 @@ let
   ];
 in
 {
+  # mistral-vibe (used for the ACP provider below) depends on textual-speedups,
+  # whose license is unfree; allow it so evaluating the module does not fail.
+  nixpkgs.config.allowUnfree = true;
+
   services.paseo = {
     # 500 beats the upstream flake's mkDefault (1000) while a plain host
     # assignment (100) still wins.

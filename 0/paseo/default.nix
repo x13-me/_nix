@@ -17,6 +17,8 @@ let
   installDesktop = config.services.paseo.enable && config.x.isGraphical;
 in
 {
+  # NOTE: the upstream module declaring services.paseo.* is imported by
+  # flake.nix. Module args (`_inputs`) cannot be referenced from `imports`.
   imports = [
     ../x
     ./proxy.nix

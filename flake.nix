@@ -123,8 +123,17 @@
 
       modNames = discover ./0 "";
 
+      # 0/paseo customizes the upstream flake's NixOS module, so that module
+      # has to be imported alongside it: it owns the `services.paseo.*`
+      # options (enable, port, settings, ...). Keep this list here rather than
+      # in 0/paseo/default.nix -- referencing `_inputs` from a module's
+      # `imports` loops back through `_module.args` while config is evaluated.
+      upstreamModuleImports = {
+        paseo = [ inputs.paseo.nixosModules.default ];
+      };
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ (upstreamModuleImports.${modName} or [ ]) ++ [ ./0/${modName} ];
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +174,11 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [
+            overlayModule
+          ]
+          ++ nixpkgs.lib.concatLists (nixpkgs.lib.attrValues upstreamModuleImports)
+          ++ map (modName: ./0/${modName}) modNames;
           _module.args = {
             _inputs = inputs;
           };
