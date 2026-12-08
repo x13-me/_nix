@@ -123,8 +123,17 @@
 
       modNames = discover ./0 "";
 
+      # Upstream modules that declare options configured by ./0 modules.
+      # These must be imported from here, not from the local module files:
+      # `_inputs` is passed via `_module.args`, which cannot be referenced
+      # from a module's `imports` (it is only available after config is
+      # resolved, so doing so causes infinite recursion).
+      extraImports = {
+        paseo = [ inputs.paseo.nixosModules.default ];
+      };
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ [ ./0/${modName} ] ++ (extraImports.${modName} or [ ]);
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +174,11 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [
+            overlayModule
+          ]
+          ++ map (modName: ./0/${modName}) modNames
+          ++ (nixpkgs.lib.concatMap (modName: extraImports.${modName} or [ ]) modNames);
           _module.args = {
             _inputs = inputs;
           };
