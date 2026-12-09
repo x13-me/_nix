@@ -18,6 +18,10 @@ let
 in
 {
   imports = [
+    # service.nix uses pkgs.mistral-vibe; this module supplies the patched
+    # (permissively licensed) overlay attr, so a standalone paseo build does
+    # not fall back to nixpkgs' unfree mistral-vibe.
+    ../mistral-vibe
     ../x
     ./proxy.nix
     ./service.nix

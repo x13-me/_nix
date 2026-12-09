@@ -123,8 +123,21 @@
 
       modNames = discover ./0 "";
 
+      # Upstream NixOS modules that local modules in ./0 layer overrides on
+      # top of. These have to be imported here, at flake-output level: putting
+      # them in a local module's `imports` via `_inputs` would recurse through
+      # `_module.args` while resolving imports.
+      upstreamImports = {
+        # 0/paseo/{default,service,proxy}.nix read and set services.paseo.*
+        # (enable, package, user, group, settings, port, ...), all of which
+        # are declared by the upstream paseo module. Without it, configuring
+        # any of them fails with "option `services.paseo.enable' does not
+        # exist".
+        paseo = [ inputs.paseo.nixosModules.default ];
+      };
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ (upstreamImports.${modName} or [ ]) ++ [ ./0/${modName} ];
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +178,9 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ]
+            ++ builtins.concatLists (builtins.attrValues upstreamImports)
+            ++ map (modName: ./0/${modName}) modNames;
           _module.args = {
             _inputs = inputs;
           };
