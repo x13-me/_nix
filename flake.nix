@@ -123,8 +123,15 @@
 
       modNames = discover ./0 "";
 
+      # Upstream modules that a local module builds on must be imported here,
+      # where `inputs` is in scope: referencing a module argument (e.g.
+      # `_inputs`) from a module's `imports` creates an infinite recursion.
+      upstreamModuleImports = {
+        paseo = [ inputs.paseo.nixosModules.default ];
+      };
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ [ ./0/${modName} ] ++ (upstreamModuleImports.${modName} or [ ]);
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +172,11 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [
+            overlayModule
+          ]
+          ++ map (modName: ./0/${modName}) modNames
+          ++ nixpkgs.lib.unique (nixpkgs.lib.concatLists (nixpkgs.lib.attrValues upstreamModuleImports));
           _module.args = {
             _inputs = inputs;
           };

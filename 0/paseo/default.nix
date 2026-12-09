@@ -18,6 +18,7 @@ let
 in
 {
   imports = [
+    ../mistral-vibe
     ../x
     ./proxy.nix
     ./service.nix
