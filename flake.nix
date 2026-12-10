@@ -123,8 +123,20 @@
 
       modNames = discover ./0 "";
 
+      # Upstream modules that the local modules in ./0 build on. These must
+      # be imported here (not inside ./0/...): module files receive `_inputs`
+      # via `_module.args`, which cannot be referenced from `imports` without
+      # triggering an infinite recursion in the NixOS module system.
+      upstreamModules = {
+        paseo = inputs.paseo.nixosModules.default;
+      };
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ]
+          ++ nixpkgs.lib.optionals (builtins.hasAttr modName upstreamModules) [
+            upstreamModules.${modName}
+          ]
+          ++ [ ./0/${modName} ];
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +177,9 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ]
+            ++ builtins.attrValues upstreamModules
+            ++ map (modName: ./0/${modName}) modNames;
           _module.args = {
             _inputs = inputs;
           };
