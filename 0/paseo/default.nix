@@ -19,6 +19,9 @@ in
 {
   imports = [
     ../x
+    # service.nix consumes pkgs.mistral-vibe; this module supplies the
+    # patched package via an overlay (already present in nixosModules.default).
+    ../mistral-vibe
     ./proxy.nix
     ./service.nix
   ];
