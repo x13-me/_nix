@@ -123,8 +123,20 @@
 
       modNames = discover ./0 "";
 
+      # Upstream flake modules with the same name as a local module (e.g.
+      # paseo) must be imported here, where `inputs` is in scope: referring to
+      # `_inputs` from a module's `imports` would recurse, because NixOS
+      # resolves `_module.args` through `config`.
+      upstreamModule =
+        modName:
+        nixpkgs.lib.optional (
+          builtins.hasAttr modName inputs
+          && builtins.hasAttr "nixosModules" inputs.${modName}
+          && builtins.hasAttr "default" inputs.${modName}.nixosModules
+        ) inputs.${modName}.nixosModules.default;
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ upstreamModule modName ++ [ ./0/${modName} ];
         _module.args = {
           _inputs = inputs;
         };
@@ -158,6 +170,9 @@
       # Module that only adds the shipped packages to nixpkgs, for consumers
       # who don't want the mega-module (nixosModules.default).
       overlayModule = { ... }: {
+        # mistral-vibe (used by the paseo module) depends on
+        # python3*-textual-speedups, whose license nixpkgs marks unfree.
+        nixpkgs.config.allowUnfreePackages = [ "textual-speedups" ];
         nixpkgs.overlays = [ overlay ];
       };
     in
@@ -165,7 +180,11 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [
+            overlayModule
+          ]
+          ++ nixpkgs.lib.concatMap upstreamModule modNames
+          ++ map (modName: ./0/${modName}) modNames;
           _module.args = {
             _inputs = inputs;
           };
