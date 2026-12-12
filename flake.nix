@@ -123,8 +123,14 @@
 
       modNames = discover ./0 "";
 
+      # Upstream modules that our own modules build on must be imported here,
+      # at flake-evaluation time. Importing them from inside 0/paseo via
+      # `_inputs` in `imports` would recurse: module arguments are only
+      # available once `imports` has been resolved.
+      upstreamModuleImports = [ inputs.paseo.nixosModules.default ];
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ [ ./0/${modName} ] ++ nixpkgs.lib.optionals (modName == "paseo") upstreamModuleImports;
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +171,7 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ] ++ upstreamModuleImports ++ map (modName: ./0/${modName}) modNames;
           _module.args = {
             _inputs = inputs;
           };
