@@ -123,8 +123,20 @@
 
       modNames = discover ./0 "";
 
+      # 0/paseo sets services.paseo.* options that are defined by the upstream
+      # paseo flake's NixOS module. The import has to happen here, where
+      # `inputs` is in scope: referring to `_inputs` from a module's `imports`
+      # would recurse, since NixOS resolves `_module.args` through `config`.
+      # mistral-vibe (used by 0/paseo) depends on textual-speedups, which
+      # nixpkgs marks unfree; allow only that package for this module.
+      paseoModules = [
+        inputs.paseo.nixosModules.default
+        { nixpkgs.config.allowUnfreePackages = [ "textual-speedups" ]; }
+      ];
+      upstreamModules = modName: if modName == "paseo" then paseoModules else [ ];
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ upstreamModules modName ++ [ ./0/${modName} ];
         _module.args = {
           _inputs = inputs;
         };
@@ -165,7 +177,11 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [
+            overlayModule
+          ]
+          ++ nixpkgs.lib.concatMap upstreamModules modNames
+          ++ map (modName: ./0/${modName}) modNames;
           _module.args = {
             _inputs = inputs;
           };
