@@ -14,12 +14,9 @@
   };
 
   inputs = {
-    "nixpkgs-26_05" = {
-      url = "github:NixOS/nixpkgs/nixos-26.05";
+    "nixpkgs-26_11" = {
+      url = "github:NixOS/nixpkgs/nixos-26.11";
     };
-    # "nixpkgs-26.11" = {
-    #   url = "github:NixOS/nixpkgs/nixos-26.11";
-    # };
     "nixpkgs-unstable" = {
       url = "github:NixOS/nixpkgs/nixos-unstable";
     };
@@ -28,7 +25,7 @@
       url = "git+https://forgejo.spacetime.technology/arbel/ssh-askpass";
     };
     armbian-kernel = {
-      inputs.nixpkgs.follows = "nixpkgs-26_05";
+      inputs.nixpkgs.follows = "nixpkgs-26_11";
       url = "github:x13-me/armbian-kernel";
     };
     atuin = {
@@ -39,7 +36,7 @@
       url = "https://flakehub.com/f/DeterminateSystems/determinate/*";
     };
     home-manager = {
-      inputs.nixpkgs.follows = "nixpkgs-26_05";
+      inputs.nixpkgs.follows = "nixpkgs-26_11";
       url = "github:nix-community/home-manager";
     };
     nh = {
@@ -49,7 +46,7 @@
       url = "github:newam/nix-post-build-hook-queue";
     };
     nixocaine = {
-      inputs.nixpkgs.follows = "nixpkgs-26_05";
+      inputs.nixpkgs.follows = "nixpkgs-26_11";
       url = "https://git.madhouse-project.org/iocaine/nixocaine/archive/stable.tar.gz";
     };
     nixos-hardware = {
@@ -87,7 +84,7 @@
       ...
     }@inputs:
     let
-      nixpkgs = inputs."nixpkgs-26_05";
+      nixpkgs = inputs."nixpkgs-26_11";
 
       systems = [
         "x86_64-linux"
@@ -96,9 +93,9 @@
       forAllSystems = nixpkgs.lib.genAttrs systems;
 
       # Modules live in ./0 as <name>/default.nix; nested dirs give nested
-      # names (e.g. "nixpkgs/26/05"). Any directory containing a default.nix
+      # names (e.g. "some/deep/module"). Any directory containing a default.nix
       # is a module. Path components starting with "_" are skipped (parked
-      # modules, e.g. 0/nixpkgs/26/_11). Cross-module dependencies are plain
+      # modules). Cross-module dependencies are plain
       # imports inside the module files (0/helium imports ../x and
       # ../adnauseam) — no per-name special cases here.
       discover =
