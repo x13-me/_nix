@@ -58,10 +58,6 @@
     numtide-llm-agents = {
       url = "github:numtide/llm-agents.nix";
     };
-    panafan = {
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
-      url = "github:x13-me/panafan?ref=main";
-    };
     paseo = {
       inputs.nixpkgs.follows = "nixpkgs-unstable";
       url = "github:getpaseo/paseo";
