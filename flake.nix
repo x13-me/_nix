@@ -52,9 +52,6 @@
     nixos-hardware = {
       url = "github:NixOS/nixos-hardware/master";
     };
-    nixos-wsl = {
-      url = "github:x13-me/NixOS-WSL/main";
-    };
     numtide-llm-agents = {
       url = "github:numtide/llm-agents.nix";
     };
