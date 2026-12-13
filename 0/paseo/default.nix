@@ -28,4 +28,9 @@ in
     ++ lib.optionals installDesktop [ desktopPackage ];
 
   services.paseo.enable = lib.mkDefault true;
+
+  # The configured mistral-vibe ACP provider pulls in textual-speedups, which
+  # nixpkgs marks unfree. Allow just that package so this module evaluates in
+  # CI, which does not set NIXPKGS_ALLOW_UNFREE.
+  nixpkgs.config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [ "textual-speedups" ];
 }
