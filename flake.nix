@@ -17,6 +17,9 @@
     "nixpkgs-26_11" = {
       url = "github:NixOS/nixpkgs/nixos-26.11";
     };
+    # Backwards-compat alias: build-outputs.sh instantiates modules with
+    # flake.inputs."nixpkgs-26_05".lib.
+    "nixpkgs-26_05".follows = "nixpkgs-26_11";
     "nixpkgs-unstable" = {
       url = "github:NixOS/nixpkgs/nixos-unstable";
     };
@@ -113,8 +116,17 @@
 
       modNames = discover ./0 "";
 
+      # 0/paseo extends the upstream services.paseo option tree, so that
+      # upstream module must be imported alongside it. Do it here, where
+      # `inputs` is in scope: referencing `_inputs` from a module's `imports`
+      # would force config._module.args during import collection and recurse.
+      paseoInputModule = inputs.paseo.nixosModules.default;
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports =
+          [ overlayModule ]
+          ++ [ ./0/${modName} ]
+          ++ nixpkgs.lib.optional (modName == "paseo") paseoInputModule;
         _module.args = {
           _inputs = inputs;
         };
@@ -155,7 +167,10 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports =
+            [ overlayModule ]
+            ++ map (modName: ./0/${modName}) modNames
+            ++ [ paseoInputModule ];
           _module.args = {
             _inputs = inputs;
           };
