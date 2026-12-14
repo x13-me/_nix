@@ -14,6 +14,10 @@
   };
 
   inputs = {
+    # Compatibility alias: the CI module-build harness still looks up
+    # `inputs.nixpkgs-26_05` for lib. This is a follows-only alias, so it
+    # introduces no new pin (flake.lock stays CI-owned).
+    "nixpkgs-26_05".follows = "nixpkgs-26_11";
     "nixpkgs-26_11" = {
       url = "github:NixOS/nixpkgs/nixos-26.11";
     };
@@ -113,8 +117,18 @@
 
       modNames = discover ./0 "";
 
+      # 0/paseo overrides options (services.paseo.*) declared by the
+      # upstream Paseo flake, so its NixOS module must be imported too. It
+      # cannot be imported from 0/paseo itself: `_inputs` is supplied via
+      # `_module.args`, so referencing it in `imports` would make imports
+      # depend on config and trigger infinite recursion.
+      paseoModules = [ inputs.paseo.nixosModules.default ];
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports =
+          [ overlayModule ]
+          ++ (if modName == "paseo" then paseoModules else [ ])
+          ++ [ ./0/${modName} ];
         _module.args = {
           _inputs = inputs;
         };
@@ -155,7 +169,7 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ] ++ paseoModules ++ map (modName: ./0/${modName}) modNames;
           _module.args = {
             _inputs = inputs;
           };
