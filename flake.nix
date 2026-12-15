@@ -14,6 +14,10 @@
   };
 
   inputs = {
+    # Compatibility alias: .github/scripts/build-outputs.sh still builds
+    # NixOS modules with `flake.inputs."nixpkgs-26_05".lib`. Keep the old
+    # name working while the canonical release input is nixpkgs-26_11.
+    "nixpkgs-26_05".follows = "nixpkgs-26_11";
     "nixpkgs-26_11" = {
       url = "github:NixOS/nixpkgs/nixos-26.11";
     };
@@ -114,7 +118,15 @@
       modNames = discover ./0 "";
 
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports =
+          [ overlayModule ]
+          ++ [ ./0/${modName} ]
+          # 0/paseo extends the upstream module (services.paseo.* options);
+          # import it at the flake level so the module also evaluates on its
+          # own. Doing this inside 0/paseo via `_inputs` would recurse, since
+          # module args are resolved through config while imports are being
+          # collected.
+          ++ (if modName == "paseo" then [ inputs.paseo.nixosModules.default ] else []);
         _module.args = {
           _inputs = inputs;
         };
@@ -155,7 +167,10 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports =
+            [ overlayModule ]
+            ++ map (modName: ./0/${modName}) modNames
+            ++ [ inputs.paseo.nixosModules.default ];
           _module.args = {
             _inputs = inputs;
           };
