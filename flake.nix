@@ -113,8 +113,17 @@
 
       modNames = discover ./0 "";
 
+      # Upstream flake modules that declare options used by local modules.
+      # These must be imported here, from the outputs scope where `inputs` is
+      # a lexical binding: importing them from inside 0/<name>/default.nix
+      # via `_inputs` would force `_module.args` while the module set is still
+      # being loaded, causing an infinite recursion.
+      inputModules = {
+        paseo = [ inputs.paseo.nixosModules.default ];
+      };
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ (inputModules.${modName} or [ ]) ++ [ ./0/${modName} ];
         _module.args = {
           _inputs = inputs;
         };
@@ -155,7 +164,9 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ]
+            ++ nixpkgs.lib.concatLists (map (modName: inputModules.${modName} or [ ]) modNames)
+            ++ map (modName: ./0/${modName}) modNames;
           _module.args = {
             _inputs = inputs;
           };
