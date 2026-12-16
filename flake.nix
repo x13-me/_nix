@@ -17,6 +17,13 @@
     "nixpkgs-26_11" = {
       url = "github:NixOS/nixpkgs/nixos-26.11";
     };
+    # Back-compat alias: the CI module-build harness still reads
+    # `flake.inputs."nixpkgs-26_05"` to get `lib` for instantiating modules.
+    # Keep that name resolving to the pinned 26.11 nixpkgs so `builtins.getFlake`
+    # consumers don't break on the input rename. `follows` needs no lock entry.
+    "nixpkgs-26_05" = {
+      follows = "nixpkgs-26_11";
+    };
     "nixpkgs-unstable" = {
       url = "github:NixOS/nixpkgs/nixos-unstable";
     };
@@ -113,8 +120,19 @@
 
       modNames = discover ./0 "";
 
+      # Some local modules are thin customisations of a flake input that
+      # provides the real NixOS module (e.g. 0/paseo sets `services.paseo.*`
+      # options that the upstream paseo module declares). Import those here,
+      # where `inputs` is available directly. Doing it inside the module would
+      # make the module system resolve `_module.args` (and thus `config`)
+      # while computing `imports`, which loops.
+      upstreamModuleFor = modName:
+        nixpkgs.lib.optional (
+          builtins.hasAttr modName inputs && inputs.${modName} ? nixosModules.default
+        ) inputs.${modName}.nixosModules.default;
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ [ ./0/${modName} ] ++ upstreamModuleFor modName;
         _module.args = {
           _inputs = inputs;
         };
@@ -155,7 +173,8 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames
+            ++ nixpkgs.lib.concatMap upstreamModuleFor modNames;
           _module.args = {
             _inputs = inputs;
           };
