@@ -14,11 +14,13 @@ let
   # The upstream nix builds skip dependency patches: --ignore-scripts and no
   # postinstall in buildPhase, so the renderer's SheetHostScope gets an
   # undefined provider and crashes with React #130 (getpaseo/paseo#7673).
-  # The upstream fix, applied until it lands.
+  # The upstream fix, applied until it lands. The heap bump is for arm64:
+  # V8 without pointer compression outgrows node's default on cregg.
   withPatches =
     pkg:
     pkg.overrideAttrs (old: {
       preBuild = "npm run postinstall\n" + (old.preBuild or "");
+      NODE_OPTIONS = "--max-old-space-size=6144";
     });
 
   daemonPackage = withPatches _inputs.paseo.packages.${pkgs.stdenv.hostPlatform.system}.default;
