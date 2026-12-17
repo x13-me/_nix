@@ -29,7 +29,8 @@ build_module() {
   cat > "$expr_file" <<EOF
 let
   flake = builtins.getFlake "path:${PWD}";
-  lib = flake.inputs."nixpkgs-26_05".lib;
+  # module smoke-build: any nixpkgs lib works, prefer the pinned stable input
+  lib = (flake.inputs."nixpkgs-26_11" or flake.inputs.nixpkgs-unstable).lib;
 in
 (lib.nixosSystem {
   modules = [
@@ -42,7 +43,7 @@ in
       users.users.user.isNormalUser = true;
       users.users.user.group = "user";
       users.groups.user = {};
-      nixpkgs.hostPlatform = "x86_64-linux";
+      nixpkgs.hostPlatform = "${SYSTEM}";
     }
   ];
 }).config.system.build.toplevel

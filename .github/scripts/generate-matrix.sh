@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Emit the build matrix (steps.matrix.outputs.matrix / has_targets) for the
 # _nix flake: per system, all packages/devShells/checks/formatter (including
-# outputs re-exported from shipped flakes), plus every nixosModules.<name>
-# built once on x86_64-linux.
+# outputs re-exported from shipped flakes) and every nixosModule, each on its
+# system's runner.
 set -euo pipefail
 
 # All flake inputs are public; no git auth needed.
@@ -39,7 +39,7 @@ has_formatter() {
 
 entries=()
 
-# nixosModules is not system-scoped; build each module once on x86_64-linux
+# Module names are system-independent; each system's entry builds them all.
 mods=$(nix eval --json \
   --no-write-lock-file \
   --accept-flake-config \
@@ -47,8 +47,6 @@ mods=$(nix eval --json \
   --apply 'builtins.attrNames' \
   | jq -c '.')
 echo "nixosModules: $mods"
-entries+=("$(jq -nc --argjson m "$mods" \
-  '{name:"modules", system:"x86_64-linux", runner:"ubuntu-26.04", targets:[{nixosModules:$m}]}')")
 
 for system in "${SYSTEMS[@]}"; do
   runner="$(runner_for_system "$system")"
@@ -58,11 +56,13 @@ for system in "${SYSTEMS[@]}"; do
   checks=$(list_per_system checks "$system" | jq -cR . | jq -cs .)
 
   targets=$(jq -nc \
+    --argjson m "$mods" \
     --argjson p "$pkgs" \
     --argjson s "$shells" \
     --argjson c "$checks" \
     --argjson f "$(has_formatter "$system" && echo true || echo false)" \
-    '[ (if ($p | length) > 0 then {packages: $p} else empty end),
+    '[ (if ($m | length) > 0 then {nixosModules: $m} else empty end),
+       (if ($p | length) > 0 then {packages: $p} else empty end),
        (if ($s | length) > 0 then {devShells: $s} else empty end),
        (if ($c | length) > 0 then {checks: $c} else empty end),
        (if $f then {formatter: true} else empty end) ]')
