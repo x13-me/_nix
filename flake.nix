@@ -113,8 +113,17 @@
 
       modNames = discover ./0 "";
 
+      # Modules that wrap modules from other flakes declare them in a
+      # flake-imports.nix next to their default.nix, spliced here where
+      # `inputs` is lexically in scope.
+      flakeImports = modName:
+        if builtins.pathExists (./0/${modName}/flake-imports.nix) then
+          import (./0/${modName}/flake-imports.nix) inputs
+        else
+          [ ];
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ [ ./0/${modName} ] ++ flakeImports modName;
         _module.args = {
           _inputs = inputs;
         };
@@ -155,7 +164,7 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames ++ nixpkgs.lib.concatMap flakeImports modNames;
           _module.args = {
             _inputs = inputs;
           };

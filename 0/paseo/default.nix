@@ -17,6 +17,7 @@ let
   installDesktop = config.services.paseo.enable && config.x.isGraphical;
 in
 {
+  # The upstream services.paseo module is spliced in via flake-imports.nix.
   imports = [
     ../x
     ./proxy.nix
