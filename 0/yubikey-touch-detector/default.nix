@@ -10,7 +10,8 @@ let
   # 26.05 pins 1.13.0, which lacks YUBIKEY_TOUCH_DETECTOR_NOTIFY_TITLE/BODY (added in 1.14)
   ytd =
     let
-      pkg = _inputs."nixpkgs-unstable".legacyPackages.${pkgs.stdenv.hostPlatform.system}.yubikey-touch-detector;
+      pkg =
+        _inputs."nixpkgs-unstable".legacyPackages.${pkgs.stdenv.hostPlatform.system}.yubikey-touch-detector;
     in
     pkg.overrideAttrs (old: {
       postPatch = (old.postPatch or "") + ''
@@ -41,6 +42,12 @@ in
           environment = {
             YUBIKEY_TOUCH_DETECTOR_NOTIFY_TITLE = "verification required for {{.Reasons}}";
             YUBIKEY_TOUCH_DETECTOR_NOTIFY_BODY = "touch token to approve";
+          };
+          # The detector proxies $SSH_AUTH_SOCK and sends a gpg-agent LEARN for every
+          # relayed read. Without the variable it never finds the socket to proxy, so
+          # it stops reading the token's OpenPGP applet on each ssh exchange.
+          serviceConfig = {
+            UnsetEnvironment = [ "SSH_AUTH_SOCK" ];
           };
         };
       };

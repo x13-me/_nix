@@ -1,0 +1,24 @@
+--- a/scd/apdu.c
++++ b/scd/apdu.c
+@@ -3169,9 +3169,18 @@
+       if (retbuf)
+         {
+           *retbuflen = p - *retbuf;
+-          tmp = xtryrealloc (*retbuf, *retbuflen);
+-          if (tmp)
+-            *retbuf = tmp;
++          if (*retbuflen)
++            {
++              tmp = xtryrealloc (*retbuf, *retbuflen);
++              if (tmp)
++                *retbuf = tmp;
++            }
++          else
++            {
++              /* A zero-sized realloc frees the buffer and returns NULL.  */
++              xfree (*retbuf);
++              *retbuf = NULL;
++            }
+         }
+     }
+ 
