@@ -37,7 +37,7 @@
     };
     home-manager = {
       inputs.nixpkgs.follows = "nixpkgs-26_11";
-      url = "github:nix-community/home-manager";
+      url = "github:nix-community/home-manager/release-26.11";
     };
     nh = {
       url = "github:nix-community/nh?ref=v4.5.0";
