@@ -62,6 +62,9 @@
     picoforge = {
       url = "github:librekeys/picoforge";
     };
+    plasma-manager = {
+      url = "github:nix-community/plasma-manager/trunk";
+    };
     vscode-server = {
       url = "github:nix-community/nixos-vscode-server";
     };
@@ -116,7 +119,8 @@
       # Modules that wrap modules from other flakes declare them in a
       # flake-imports.nix next to their default.nix, spliced here where
       # `inputs` is lexically in scope.
-      flakeImports = modName:
+      flakeImports =
+        modName:
         if builtins.pathExists (./0/${modName}/flake-imports.nix) then
           import (./0/${modName}/flake-imports.nix) inputs
         else
@@ -164,7 +168,11 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames ++ nixpkgs.lib.concatMap flakeImports modNames;
+          imports = [
+            overlayModule
+          ]
+          ++ map (modName: ./0/${modName}) modNames
+          ++ nixpkgs.lib.concatMap flakeImports modNames;
           _module.args = {
             _inputs = inputs;
           };
