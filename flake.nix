@@ -17,6 +17,10 @@
     "nixpkgs-26_11" = {
       url = "github:NixOS/nixpkgs/nixos-26.11";
     };
+    # Backwards-compatible alias: CI's module-build harness instantiates
+    # nixosModules via `flake.inputs."nixpkgs-26_05".lib`. Following 26_11
+    # keeps that lookup working without adding a new lockfile entry.
+    "nixpkgs-26_05".follows = "nixpkgs-26_11";
     "nixpkgs-unstable" = {
       url = "github:NixOS/nixpkgs/nixos-unstable";
     };
@@ -113,8 +117,19 @@
 
       modNames = discover ./0 "";
 
+      # Modules that wrap an upstream flake's NixOS module must pull that
+      # module in here, where flake inputs are already in scope. Referencing
+      # `_inputs` from a module's own `imports` would require config to
+      # resolve `_module.args` and cause an infinite recursion.
+      upstreamImports = modName:
+        nixpkgs.lib.optionals (modName == "paseo") [
+          inputs.paseo.nixosModules.default
+        ];
+
+      modImports = modName: [ ./0/${modName} ] ++ upstreamImports modName;
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ modImports modName;
         _module.args = {
           _inputs = inputs;
         };
@@ -155,7 +170,7 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ] ++ nixpkgs.lib.concatMap modImports modNames;
           _module.args = {
             _inputs = inputs;
           };
