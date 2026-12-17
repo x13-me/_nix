@@ -29,7 +29,8 @@ build_module() {
   cat > "$expr_file" <<EOF
 let
   flake = builtins.getFlake "path:${PWD}";
-  lib = flake.inputs."nixpkgs-26_05".lib;
+  # Must match the pinned nixpkgs input declared in flake.nix.
+  lib = flake.inputs."nixpkgs-26_11".lib;
 in
 (lib.nixosSystem {
   modules = [

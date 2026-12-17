@@ -113,8 +113,18 @@
 
       modNames = discover ./0 "";
 
+      # 0/paseo sets services.paseo.* options that are declared by the
+      # upstream paseo NixOS module. A module cannot reference its own
+      # `_inputs` from `imports` (it would recurse through `_module.args`),
+      # so the upstream module is imported here, where `inputs` is directly
+      # in scope.
+      upstreamImports = modName:
+        if modName == "paseo" then [ inputs.paseo.nixosModules.default ] else [ ];
+
+      moduleImports = modName: [ ./0/${modName} ] ++ upstreamImports modName;
+
       mkMod = modName: {
-        imports = [ overlayModule ] ++ [ ./0/${modName} ];
+        imports = [ overlayModule ] ++ moduleImports modName;
         _module.args = {
           _inputs = inputs;
         };
@@ -155,7 +165,7 @@
       nixosModules = modules // {
         overlay = overlayModule;
         default = {
-          imports = [ overlayModule ] ++ map (modName: ./0/${modName}) modNames;
+          imports = [ overlayModule ] ++ nixpkgs.lib.concatMap moduleImports modNames;
           _module.args = {
             _inputs = inputs;
           };
