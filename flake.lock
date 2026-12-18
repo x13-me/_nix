@@ -1001,11 +1001,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797610406,
-        "narHash": "sha256-QI23eJb2R+FwcFcjTIEMth6EhBIhG/UZYUYotDp3raU=",
+        "lastModified": 1797624823,
+        "narHash": "sha256-bFTcOEo4WBEQrS/srV0cpaLp2m2OhLxH4ArEQz4uSjU=",
         "owner": "getpaseo",
         "repo": "paseo",
-        "rev": "019e2f3e81c35ff6fe11257cbba1ec351b551dfc",
+        "rev": "0106d92fcb37348ea2d880ced201c16a8efde5eb",
         "type": "github"
       },
       "original": {
@@ -1322,11 +1322,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1797597521,
-        "narHash": "sha256-pv7SRcD958JJgPJELe/XX+6/TkbAxyFjUJlVqgd6y8o=",
+        "lastModified": 1797618512,
+        "narHash": "sha256-/kwh6f3ZevY/8eYvC/qN0uKz+7j1PS8XRhJaPVR7YFM=",
         "owner": "zed-industries",
         "repo": "zed",
-        "rev": "19a29e344f5a187606f8ee865563b26dd458bfc3",
+        "rev": "82c2690b36cd26636791e73126b94597a82556b4",
         "type": "github"
       },
       "original": {
