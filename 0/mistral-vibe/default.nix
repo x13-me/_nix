@@ -39,7 +39,14 @@ let
           if lib.hasSuffix "agent-client-protocol.nix" (toString path) then
             agent-client-protocol-1 args.python3
           else
-            pkgs.callPackage path args;
+            # numtide's harness now needs `formatelf`, a package from their
+            # own scope rather than nixpkgs. Delegate to a callPackage whose
+            # auto-args include numtide's packages, so their vendored files
+            # resolve the same way they do upstream (plain `pkgs.callPackage`
+            # can't find `formatelf`).
+            lib.callPackageWith (
+              _inputs.numtide-llm-agents.packages.${pkgs.stdenv.hostPlatform.system} // pkgs
+            ) path args;
       };
 in
 {
