@@ -33,14 +33,18 @@ let
 
   vibe =
     (_inputs.numtide-llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.mistral-vibe).override
-      {
+      (origArgs: {
         callPackage =
           path: args:
           if lib.hasSuffix "agent-client-protocol.nix" (toString path) then
             agent-client-protocol-1 args.python3
           else
-            pkgs.callPackage path args;
-      };
+            # Delegate to numtide's own callPackage for everything else.
+            # Its package.nix now passes in-repo helpers (e.g. `formatelf`)
+            # to nested callPackage calls that this flake's pinned nixpkgs
+            # does not have, so replacing it wholesale breaks evaluation.
+            origArgs.callPackage path args;
+      });
 in
 {
   nixpkgs.overlays = [
