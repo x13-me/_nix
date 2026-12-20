@@ -33,26 +33,20 @@ let
 
   vibe =
     (_inputs.numtide-llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.mistral-vibe).override
-      {
-        callPackage =
-          path: args:
-          if lib.hasSuffix "agent-client-protocol.nix" (toString path) then
-            agent-client-protocol-1 args.python3
-          else
-            # Upstream calls its nested package files from an in-repo scope
-            # that supplies helpers such as `formatelf`. Plain
-            # pkgs.callPackage can't resolve those, so carry the scope's
-            # formatelf to the files that ask for it (e.g. the new
-            # mistralai-vibe-harness.nix). Only pass it where declared:
-            # nixpkgs lambdas reject undeclared arguments.
-            pkgs.callPackage path (
-              args
-              // lib.optionalAttrs (builtins.hasAttr "formatelf" (builtins.functionArgs (import path))) {
-                formatelf =
-                  _inputs.numtide-llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.formatelf or null;
-              }
-            );
-      };
+      (
+        # Delegate to the upstream `callPackage` for everything but the ACP
+        # swap: it is scoped with numtide's own package set, so new required
+        # args they add (e.g. `formatelf` for the wheel harness) keep flowing
+        # through. Using our `pkgs.callPackage` here silently drops them.
+        prev: {
+          callPackage =
+            path: args:
+            if lib.hasSuffix "agent-client-protocol.nix" (toString path) then
+              agent-client-protocol-1 args.python3
+            else
+              prev.callPackage path args;
+        }
+      );
 in
 {
   nixpkgs.overlays = [
