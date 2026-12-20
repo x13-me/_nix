@@ -39,7 +39,19 @@ let
           if lib.hasSuffix "agent-client-protocol.nix" (toString path) then
             agent-client-protocol-1 args.python3
           else
-            pkgs.callPackage path args;
+            # Upstream calls its nested package files from an in-repo scope
+            # that supplies helpers such as `formatelf`. Plain
+            # pkgs.callPackage can't resolve those, so carry the scope's
+            # formatelf to the files that ask for it (e.g. the new
+            # mistralai-vibe-harness.nix). Only pass it where declared:
+            # nixpkgs lambdas reject undeclared arguments.
+            pkgs.callPackage path (
+              args
+              // lib.optionalAttrs (builtins.hasAttr "formatelf" (builtins.functionArgs (import path))) {
+                formatelf =
+                  _inputs.numtide-llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.formatelf or null;
+              }
+            );
       };
 in
 {
