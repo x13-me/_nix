@@ -33,14 +33,19 @@ let
 
   vibe =
     (_inputs.numtide-llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.mistral-vibe).override
-      {
+      (prev: {
+        # Keep numtide's scope-aware callPackage for everything except the
+        # vendored acp above: their package.nix calls it for files such as
+        # mistralai-vibe-harness.nix that need packages only their scope
+        # provides (e.g. `formatelf`, absent from our nixpkgs). Swapping in
+        # pkgs.callPackage makes those calls fail with a missing argument.
         callPackage =
           path: args:
           if lib.hasSuffix "agent-client-protocol.nix" (toString path) then
             agent-client-protocol-1 args.python3
           else
-            pkgs.callPackage path args;
-      };
+            prev.callPackage path args;
+      });
 in
 {
   nixpkgs.overlays = [
