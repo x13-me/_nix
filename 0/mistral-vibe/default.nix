@@ -33,14 +33,20 @@ let
 
   vibe =
     (_inputs.numtide-llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.mistral-vibe).override
-      {
-        callPackage =
-          path: args:
-          if lib.hasSuffix "agent-client-protocol.nix" (toString path) then
-            agent-client-protocol-1 args.python3
-          else
-            pkgs.callPackage path args;
-      };
+      (
+        # Delegate to the upstream `callPackage` for everything but the ACP
+        # swap: it is scoped with numtide's own package set, so new required
+        # args they add (e.g. `formatelf` for the wheel harness) keep flowing
+        # through. Using our `pkgs.callPackage` here silently drops them.
+        prev: {
+          callPackage =
+            path: args:
+            if lib.hasSuffix "agent-client-protocol.nix" (toString path) then
+              agent-client-protocol-1 args.python3
+            else
+              prev.callPackage path args;
+        }
+      );
 in
 {
   nixpkgs.overlays = [
