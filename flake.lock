@@ -71,11 +71,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797642495,
-        "narHash": "sha256-rQajWPfxkUOKl9RtuXXNi+gQmVvE3N9nsRanEn3EPHA=",
+        "lastModified": 1797865334,
+        "narHash": "sha256-dU5G+1x483B+KmzzdYc9C+ql6vl9+zlZvQY6QqDx57Q=",
         "owner": "atuinsh",
         "repo": "atuin",
-        "rev": "718cfb6fcddef3610fa24981468ac5b78a8f08ac",
+        "rev": "f6749c7d731127f5ec252cf08040c3211caf488c",
         "type": "github"
       },
       "original": {
@@ -732,11 +732,11 @@
     },
     "nixpkgs-26_11": {
       "locked": {
-        "lastModified": 1797719385,
-        "narHash": "sha256-UgwRsfGoNoMjKFOyAY/xWPsF2XcxUUAt54h///W4ceU=",
+        "lastModified": 1797808816,
+        "narHash": "sha256-vJFigjmXHH8iHNqF5rExgZeRZktXNgyxaGLo+jFnY28=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "278fc0985ac9e8660f513971a9192699f0b63dd1",
+        "rev": "1fbe61b5b2777efca71359c92e61e1a638760997",
         "type": "github"
       },
       "original": {
@@ -1001,11 +1001,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797838356,
-        "narHash": "sha256-FJkjYXdj4AuST+VfX8SV2zKyPX+qsaNmau4rREqqBOc=",
+        "lastModified": 1797870349,
+        "narHash": "sha256-I0TkQMlYlyh7s0lmODTQGqPdpECq846W1XWkO2C2NBU=",
         "owner": "getpaseo",
         "repo": "paseo",
-        "rev": "470038e069000f293e9ae66d5ba52b3ec491e030",
+        "rev": "9de3c71c9de599220ce58267a1c6a790608f18ae",
         "type": "github"
       },
       "original": {
@@ -1053,11 +1053,11 @@
         "nixpkgs": "nixpkgs_7"
       },
       "locked": {
-        "lastModified": 1797783250,
-        "narHash": "sha256-yqJtdsAzBwnBxFgiRPpFiqanoda5MIRV0kImAcIm8nQ=",
+        "lastModified": 1797845452,
+        "narHash": "sha256-OjpcO2ZJ6vpL88fFkPSiYd17QjP3SJl9lOuSk2imoz4=",
         "owner": "librekeys",
         "repo": "picoforge",
-        "rev": "ab6928aed18b2655bbcd6353c83766fe8f368955",
+        "rev": "9abee1bb10d424712e3ff050ec687259d59ec7f8",
         "type": "github"
       },
       "original": {
