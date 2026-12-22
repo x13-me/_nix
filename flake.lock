@@ -118,6 +118,26 @@
         "url": "https://git.madhouse-project.org/algernon/avalanche.git"
       }
     },
+    "backplane-flake": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs-unstable"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796604989,
+        "narHash": "sha256-40yqS1Z7zlYB8o4xYomuvrI5aV1xJfWj+zSQkRabgZA=",
+        "owner": "ItzDerock",
+        "repo": "backplane-flake",
+        "rev": "18b1ef6dffc8522a65685f716b9bf07a2b45e45a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ItzDerock",
+        "repo": "backplane-flake",
+        "type": "github"
+      }
+    },
     "bdwgc": {
       "flake": false,
       "locked": {
@@ -1113,6 +1133,7 @@
         "arbel-ssh-askpass": "arbel-ssh-askpass",
         "armbian-kernel": "armbian-kernel",
         "atuin": "atuin",
+        "backplane-flake": "backplane-flake",
         "determinate": "determinate",
         "home-manager": "home-manager",
         "nh": "nh",
