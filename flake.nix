@@ -32,6 +32,10 @@
       inputs.nixpkgs.follows = "nixpkgs-unstable";
       url = "github:atuinsh/atuin";
     };
+    backplane-flake = {
+      inputs.nixpkgs.follows = "nixpkgs-unstable";
+      url = "github:ItzDerock/backplane-flake";
+    };
     determinate = {
       url = "https://flakehub.com/f/DeterminateSystems/determinate/*";
     };
