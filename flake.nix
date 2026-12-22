@@ -69,6 +69,10 @@
     plasma-manager = {
       url = "github:nix-community/plasma-manager/trunk";
     };
+    solidcraft = {
+      inputs.nixpkgs.follows = "nixpkgs-unstable";
+      url = "github:tangency-labs/solidcraft";
+    };
     vscode-server = {
       url = "github:nix-community/nixos-vscode-server";
     };

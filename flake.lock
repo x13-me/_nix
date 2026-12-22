@@ -1146,6 +1146,7 @@
         "paseo": "paseo",
         "picoforge": "picoforge",
         "plasma-manager": "plasma-manager",
+        "solidcraft": "solidcraft",
         "vscode-server": "vscode-server",
         "zeditor": "zeditor"
       }
@@ -1185,6 +1186,26 @@
       "original": {
         "owner": "oxalica",
         "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "solidcraft": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs-unstable"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797967860,
+        "narHash": "sha256-OkRkiLqPAV2lSBAgwcnfc7s6BGrrC+j5CyMKCQISkwg=",
+        "owner": "tangency-labs",
+        "repo": "solidcraft",
+        "rev": "ddca7a3de2a446adac60c4c49a6b876ed227ccb9",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tangency-labs",
+        "repo": "solidcraft",
         "type": "github"
       }
     },
