@@ -1,0 +1,689 @@
+diff --git a/native/host/src/agents/discovery.rs b/native/host/src/agents/discovery.rs
+index 286a7d7..0383535 100644
+--- a/native/host/src/agents/discovery.rs
++++ b/native/host/src/agents/discovery.rs
+@@ -8,7 +8,7 @@ static SPEC: LazyLock<Value> = LazyLock::new(|| {
+ });
+ 
+ pub fn compact(provider: &str) -> bool {
+-    matches!(provider, "pi" | "omp" | "grok" | "muse" | "opencode")
++    matches!(provider, "pi" | "omp" | "grok" | "muse" | "opencode" | "vibe")
+ }
+ 
+ pub const GUIDE: &str = "\nFor any unlisted Backplane tool, use tool_search with a keyword or its exact name (schema=true for full help), then tool_call with name and arguments. Other MCP servers keep their own tools.";
+@@ -149,7 +149,7 @@ mod tests {
+         for native in ["claude", "codex", "antigravity", "gemini", "unknown"] {
+             assert!(!compact(native));
+         }
+-        for provider in ["pi", "omp", "grok", "muse", "opencode"] {
++        for provider in ["pi", "omp", "grok", "muse", "opencode", "vibe"] {
+             assert!(compact(provider));
+         }
+         let fixture: Value = serde_json::from_str(super::super::mcp::TOOLS_JSON).unwrap();
+diff --git a/native/host/src/agents/providers/mod.rs b/native/host/src/agents/providers/mod.rs
+index 618b2ff..d70dc10 100644
+--- a/native/host/src/agents/providers/mod.rs
++++ b/native/host/src/agents/providers/mod.rs
+@@ -1,5 +1,5 @@
+ //! Providers whose turns are a process each, reported to the hub in Codex's shapes.
+-//! Codex is the reference: providers/codex.rs. Grok/OpenCode/Muse/Antigravity/Pi/Oh My Pi are one file each, owned by their lanes
++//! Codex is the reference: providers/codex.rs. Grok/OpenCode/Muse/Antigravity/Pi/Oh My Pi/Vibe are one file each, owned by their lanes
+ //! (docs/LANES.md); each exports `driver(provider) -> Option<Made>`, and the single chain in `driver()` below already lists all of them:
+ //! a lane edits ONLY its own file(s). This file is the agents lane's.
+ //!
+@@ -12,7 +12,7 @@
+ //! A driver is a small state machine for ONE turn: it names the command line, writes its handshake, and turns the process's own protocol
+ //! (ACP / MSP / RPC JSON lines) into shapes and replies. It is built fresh per turn (`driver()`), so it keeps whatever it needs in itself.
+ use serde_json::Value;
+-pub mod acp; pub mod agy; pub mod agy_cli; pub mod codex; pub mod dialog; pub mod grok; pub mod msp; pub mod muse; pub mod omp; pub mod opencode; pub mod pi;
++pub mod acp; pub mod agy; pub mod agy_cli; pub mod codex; pub mod dialog; pub mod grok; pub mod msp; pub mod muse; pub mod omp; pub mod opencode; pub mod pi; pub mod vibe;
+ 
+ /// Everything about the turn a driver may read. `text` is the message with `$skill` mentions made real; `images` its image attachments' paths;
+ /// `prompt` the runtime prompt (Hub.prompt ++ skills); `mcp_url` this process's Backplane MCP endpoint; `home` the hub's home;
+@@ -98,7 +98,7 @@ pub struct Made { pub cli: &'static str, pub driver: Box<dyn Driver> }
+ pub fn driver(provider: &str) -> Option<Made> {
+     #[cfg(test)] { if provider == "testprov" { return Some(Made { cli: "testcli", driver: Box::new(test_driver::Td) }) } }
+     codex::driver(provider).or_else(|| grok::driver(provider)).or_else(|| opencode::driver(provider)).or_else(|| muse::driver(provider))
+-        .or_else(|| agy::driver(provider)).or_else(|| pi::driver(provider)).or_else(|| omp::driver(provider))
++        .or_else(|| agy::driver(provider)).or_else(|| pi::driver(provider)).or_else(|| omp::driver(provider)).or_else(|| vibe::driver(provider))
+ }
+ 
+ /// A test-only provider: asks once, writes the person's answer back, ends with its turn (the seams a lane's driver uses).
+diff --git a/native/host/src/agents/providers/vibe.rs b/native/host/src/agents/providers/vibe.rs
+new file mode 100644
+index 0000000..f79ac0a
+--- /dev/null
++++ b/native/host/src/agents/providers/vibe.rs
+@@ -0,0 +1,271 @@
++//! Mistral Vibe (`vibe-acp`, ACP): MS.Proto's PAcp with what Vibe does its own way (see acp.rs for the protocol).
++//! One process per turn: initialize, session/new (or session/load), then the thread's steering as session/set_config_option — the model (id 5), the
++//! thinking effort (id 6), the approval mode (id 7), each skipped when the thread sets none — then session/prompt (id 3); the turn's end ends the process
++//! (the actor does). Steering rides the session's own config, never env vars: a session keeps its choices, and Vibe merges project MCP from the folder it
++//! opens (mcpx/project.rs ambient_conflict refuses a folder that would start servers behind Backplane's back).
++//! Usage arrives as session/update "usage_update" notifications as the turn runs; the prompt's own answer (id 3) carries the turn's usage when it has one.
++use super::acp::{self, Acp, AcpTurn, Out};
++use super::{Driver, Made, Reaction, TurnIn};
++use serde_json::{json, Map, Value};
++
++#[derive(Clone, Debug, Default)]
++pub struct VibeTurn { pub acp: AcpTurn, pub model: String, pub thinking: String, pub mode: String }
++
++/// Vibe.mode: the approval policy (a configId "mode" value, one of Vibe's available_modes) a Backplane runtime runs as.
++pub fn mode(runtime: &str) -> &'static str {
++    match runtime { "approval-required" => "ask", "auto-accept-edits" => "accept-edits", "auto" => "smart-approve", _ => "auto-approve" }
++}
++/// Vibe.efforts: the thinking levels Vibe's models take (configId "thinking"), Vibe's own default set.
++pub const EFFORTS: &[&str] = &["off", "low", "medium", "high", "xhigh", "max"];
++/// Vibe.picked: "default" is Vibe's own (its configured active_model).
++pub fn picked(m: &str) -> bool { !m.is_empty() && m != "default" }
++fn set_opt(id: u64, sid: &str, config_id: &str, value: &str) -> String { acp::rpc(id, "session/set_config_option", json!({"sessionId":sid,"configId":config_id,"value":value})) }
++/// Vibe.step: the next line once `after` is answered (2: the session is open, 5/6/7: a config option took): the thread's model (id 5), its thinking
++/// effort (id 6) and its approval mode (id 7), each skipped when the thread sets none, then the prompt (id 3).
++fn step(after: u64, t: &VibeTurn, sid: &str) -> String {
++    match after {
++        2 if picked(&t.model) => set_opt(5, sid, "model", &t.model),
++        2 | 5 if !t.thinking.is_empty() => set_opt(6, sid, "thinking", &t.thinking),
++        2 | 5 | 6 => set_opt(7, sid, "mode", &t.mode),
++        _ => acp::say(t.acp.session.is_empty(), &t.acp, sid),
++    }
++}
++/// Vibe.stop: `session/cancel`, a notification (Vibe answers nothing); the actor ends the process either way.
++fn stop(sid: &str) -> String { json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}}).to_string() }
++
++fn signin(low: &str) -> bool { low.contains("auth") || low.contains("login") || low.contains("sign in") || low.contains("api key") }
++/// Vibe.hint: the reason, and how to fix it when that is known.
++pub fn hint(msg: &str) -> String { let low = msg.to_lowercase(); if signin(&low) { format!("{msg} (sign in once with `vibe --setup`)") } else { msg.into() } }
++fn err(o: &Value) -> String { acp::error(o, "vibe failed") }
++fn fail(a: &mut Acp, msg: &str) -> Out { a.done = true; Out { send: vec![], shapes: vec![acp::failed(&hint(msg))] } }
++/// Vibe.degraded: a choice Vibe did not take says so once and the turn runs on: the ACP ask flag still governs permission requests.
++fn degraded(what: &str, said: String) -> Value { acp::event("notice", json!({"message": format!("vibe did not take the {what}: {}", said.trim_end_matches('.'))})) }
++
++/// Vibe.opened: the session is open: the config chain, and the thread's session known.
++fn opened(a: &mut Acp, t: &VibeTurn, sid: &str) -> Out {
++    a.sid = sid.into();
++    Out { send: vec![step(2, t, sid)], shapes: vec![acp::event("thread.started", json!({"thread_id":sid}))] }
++}
++/// Vibe.usage: a usage_update notification's tokens in Codex's shape (the notification's own counts are the session's, `turn: true` for the row).
++fn usage_of(u: &Value) -> Value {
++    let m = u.get("_meta").unwrap_or(&Value::Null);
++    let g = |k: &str| m.get(k).and_then(Value::as_u64).unwrap_or(0);
++    json!({"input_tokens":g("promptTokens"),"cached_input_tokens":g("cachedTokens"),"cache_write_input_tokens":0,"output_tokens":g("completionTokens"),"reasoning_output_tokens":0,"turn":true,"model":""})
++}
++/// Vibe.reply: the answer to one of our requests: the handshake, the session, the config chain, the prompt's end. `usage` is what the
++/// session/update usage_update notifications said; the reply's own usage (ACP's, per this turn) wins when it carries one.
++fn reply(a: &mut Acp, t: &VibeTurn, o: &Value, usage: &Value) -> Out {
++    let ok = o.get("error").map_or(true, Value::is_null); let id = acp::num_id(o);
++    match (id, ok) {
++        (1, true) => Out { send: vec![acp::open(&t.acp)], shapes: vec![] },
++        (2, true) => { let sid = o.get("result").and_then(|r| r.get("sessionId")).and_then(Value::as_str).unwrap_or(&t.acp.session).to_string(); opened(a, t, &sid) }
++        (3, true) => {
++            let mut v = acp::finished_with(a, o.get("result").unwrap_or(&Value::Null));
++            if let (true, Some(end)) = (usage.is_object(), v.last_mut()) { if end.get("usage").is_none() { end["usage"] = usage.clone() } }
++            Out { send: vec![], shapes: v }
++        }
++        (5, true) | (6, true) | (7, true) => Out { send: vec![step(id, t, &a.sid.clone())], shapes: vec![] },
++        (5, false) => fail(a, &format!("vibe refused the model {}: {}", t.model, err(o))),
++        (6, false) => Out { send: vec![step(6, t, &a.sid.clone())], shapes: vec![degraded(&format!("thinking effort {}", t.thinking), err(o))] },
++        (7, false) => Out { send: vec![step(7, t, &a.sid.clone())], shapes: vec![degraded(&format!("approval mode {}", t.mode), err(o))] },
++        (_, false) => fail(a, &err(o)),
++        _ => Out::default(),
++    }
++}
++/// Vibe.line: one line from Vibe: our replies, the usage it reports as it goes, and everything else as ACP (session/update chunks, tool calls,
++/// plans, permission requests through the ask flag).
++pub fn line(a: &mut Acp, t: &VibeTurn, usage: &mut Value, o: &Value) -> Out {
++    if !o.is_object() { return Out::default() }
++    let u = o.get("params").and_then(|p| p.get("update")).unwrap_or(&Value::Null);
++    if acp::s(o, "method") == "session/update" && a.open_now() && acp::s(u, "sessionUpdate") == "usage_update" { *usage = usage_of(u); return Out::default() }
++    if acp::s(o, "method").is_empty() && matches!(acp::num_id(o), 1 | 2 | 3 | 5 | 6 | 7) { return reply(a, t, o, usage) }
++    acp::line(a, &t.acp, o)
++}
++
++pub const GONE: &str = "vibe-acp exited before the turn ended (is it signed in? run `vibe --setup`)";
++pub const INSTALL: &str = "Install Mistral Vibe (https://docs.mistral.ai/vibe/code/overview), then sign in with `vibe --setup`.";
++
++pub struct VibeDriver { pub turn: VibeTurn, pub a: Acp, pub usage: Value }
++impl VibeDriver { pub fn new() -> VibeDriver { VibeDriver { turn: VibeTurn::default(), a: Acp::new(), usage: Value::Null } } }
++impl Driver for VibeDriver {
++    fn argv(&self, _: &TurnIn) -> Vec<String> { vec![] }
++    fn prepare(&mut self, a: &TurnIn) -> Result<(), String> {
++        if let Some(path) = crate::mcpx::project::ambient_conflict(&a.cwd, "vibe", false) {
++            return Err(format!("Mistral Vibe can start project MCP servers or hooks outside Backplane’s approval. This runtime cannot safely open {}", path.display()))
++        }
++        Ok(())
++    }
++    fn start(&mut self, a: &TurnIn) -> Vec<String> {
++        self.turn = VibeTurn { acp: AcpTurn { cwd: a.cwd.clone(), mcp: a.mcp_url.clone(), prompt: a.prompt.clone(), text: a.text.clone(), session: a.session.clone(), ask: super::grok::asks(&a.runtime), servers: a.mcp.acp.clone(), model: String::new() },
++            model: if a.model == "default" { String::new() } else { a.model.clone() }, thinking: a.effort.clone(), mode: mode(&a.runtime).to_string() };
++        vec![acp::init()]
++    }
++    fn on_line(&mut self, l: &Value) -> Reaction { let o = line(&mut self.a, &self.turn, &mut self.usage, l); Reaction { send: o.send, shapes: o.shapes } }
++    fn on_stop(&mut self) -> Vec<String> { if self.a.sid.is_empty() { vec![] } else { vec![stop(&self.a.sid)] } }
++    fn ask_info(&self, r: &Value) -> Option<super::AskInfo> { acp::ask_of(r) }
++    fn answer(&mut self, r: &Value, answer: &str) -> Vec<String> { acp::answer_of(r, answer) }
++    fn ends_on_turn_end(&self) -> bool { true }
++    fn exit_why(&self, _code: i32) -> Option<String> { Some(GONE.into()) } // Proto.gone; the actor adds (exit N | signal N), OOM wording and the stderr tail (Exit.say)
++    fn install_hint(&self) -> Option<String> { Some(INSTALL.into()) }
++}
++pub fn driver(provider: &str) -> Option<Made> { if provider == "vibe" { Some(Made { cli: "vibe-acp", driver: Box::new(VibeDriver::new()) }) } else { None } }
++
++// ---- Models (Vibe's config.toml, asked by the probe: settings/models_probe.rs) ----
++
++/// Vibe.toml: a `key = "value"` line's value (a plain quoted string: the keys a [[models]] block holds need no escapes).
++fn kv(l: &str, key: &str) -> Option<String> {
++    let t = l.trim();
++    let v = t.strip_prefix(key).filter(|r| r.starts_with(['=', ' ', '\t']))?.trim_start();
++    let v = v.strip_prefix('=')?.trim_start();
++    v.strip_prefix('"').map(|q| q.split('"').next().unwrap_or("").to_string())
++}
++fn push_block(out: &mut Vec<(String, String)>, alias: &str, name: &str) {
++    if alias.is_empty() && name.is_empty() { return }
++    out.push((if alias.is_empty() { name.to_string() } else { alias.to_string() }, name.to_string()));
++}
++/// Vibe.config: each [[models]] block (its alias, else its name, with the name it shows) and the top-level active_model before the first header.
++fn entries(config_toml: &str) -> Vec<(String, String)> {
++    let mut out: Vec<(String, String)> = vec![];
++    let (mut top, mut block) = (true, false);
++    let (mut alias, mut name) = (String::new(), String::new());
++    for l in config_toml.lines() {
++        if l.trim_start().starts_with('[') {
++            push_block(&mut out, &alias, &name);
++            (alias, name) = (String::new(), String::new());
++            top = false; block = l.trim().starts_with("[[models]]");
++            continue;
++        }
++        if top {
++            if let Some(a) = kv(l, "active_model") { if !a.is_empty() { push_block(&mut out, &a, "") } }
++        } else if block {
++            if let Some(a) = kv(l, "alias") { alias = a; }
++            if let Some(n) = kv(l, "name") { name = n; }
++        }
++    }
++    push_block(&mut out, &alias, &name);
++    out
++}
++/// Vibe.models: the model ids config.toml offers — each [[models]] block's alias (its name when it has none) and the active_model pinned at the top —
++/// the ids session/set_config_option's "model" takes. The probe's "!auth" line is none of them.
++pub fn vibe_models(config_toml: &str) -> Vec<String> {
++    let mut out: Vec<String> = vec![];
++    for (id, _) in entries(config_toml) { if !id.is_empty() && !out.contains(&id) { out.push(id) } }
++    out
++}
++/// Vibe.about: a label per model that has a name of its own, and the thinking efforts its models take (Vibe's default set).
++pub fn vibe_about(cli: &str, out: &str) -> Value {
++    let mut labels = Map::new();
++    labels.insert("default".into(), json!("Mistral Vibe's configured default"));
++    for (id, name) in entries(out) { if !id.is_empty() && !name.is_empty() && name != id { labels.insert(id, json!(name)); } }
++    json!({"cli": cli, "labels": labels, "efforts": {"default": EFFORTS}})
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn turn(sid: &str, model: &str, effort: &str) -> VibeTurn {
++        VibeTurn { acp: AcpTurn { cwd: "/tmp/p".into(), mcp: "http://127.0.0.1:1/mcp/t?token=x".into(), prompt: "RULES".into(), text: "hello".into(), session: sid.into(), ask: false, servers: Value::Null, model: String::new() },
++            model: model.into(), thinking: effort.into(), mode: mode("approval-required").into() }
++    }
++    fn ln(a: &mut Acp, t: &VibeTurn, u: &mut Value, l: &str) -> Out { line(a, t, u, &serde_json::from_str(l).unwrap()) }
++    fn outs(o: &Out) -> String { o.send.iter().cloned().chain(o.shapes.iter().map(|v| v.to_string())).collect::<Vec<_>>().join(" | ") }
++    fn method(l: &str) -> String { serde_json::from_str::<Value>(l).ok().map(|v| acp::s(&v, "method").to_string()).unwrap_or_default() }
++    fn rid(l: &str) -> String { serde_json::from_str::<Value>(l).ok().and_then(|v| v.get("id").map(|i| i.to_string())).unwrap_or_default() }
++    fn fresh(sid: &str, model: &str, effort: &str) -> (Acp, VibeTurn, Value) { (Acp { sid: sid.into(), ..Default::default() }, turn(sid, model, effort), Value::Null) }
++
++    #[test] fn the_config_chain_sets_the_model_the_effort_and_the_mode_before_the_prompt() {
++        let (mut a, t, mut u) = fresh("", "mistral-large-4-0", "high");
++        assert_eq!(method(&outs(&ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#))), "session/new");
++        let o2 = ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"S1"}}"#);
++        assert_eq!(o2.send[0], r#"{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"S1","configId":"model","value":"mistral-large-4-0"}}"#);
++        assert_eq!(o2.shapes[0].to_string(), r#"{"type":"thread.started","thread_id":"S1"}"#);
++        assert_eq!(ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":5,"result":{"configOptions":[]}}"#).send[0],
++            r#"{"jsonrpc":"2.0","id":6,"method":"session/set_config_option","params":{"sessionId":"S1","configId":"thinking","value":"high"}}"#);
++        assert_eq!(ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":6,"result":{}}"#).send[0],
++            r#"{"jsonrpc":"2.0","id":7,"method":"session/set_config_option","params":{"sessionId":"S1","configId":"mode","value":"ask"}}"#);
++        let o7 = ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":7,"result":{}}"#);
++        assert!(o7.send[0].contains(r#""method":"session/prompt""#) && o7.send[0].contains(r#"<backplane_instructions>\nRULES"#) && o7.send[0].contains(r#""sessionId":"S1""#), "{}", o7.send[0]);
++        let e = ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#);
++        assert_eq!(e.shapes.last().unwrap()["type"], "turn.completed"); assert!(a.done);
++    }
++    #[test] fn steps_the_thread_sets_none_of_are_skipped() {
++        let (mut a, t, mut u) = fresh("S0", "default", "");
++        assert!(!picked("default") && picked("mistral-large-4-0"));
++        assert_eq!(method(&outs(&ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#))), "session/load");
++        let o2 = ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":2,"result":{}}"#);
++        assert_eq!(o2.send[0], r#"{"jsonrpc":"2.0","id":7,"method":"session/set_config_option","params":{"sessionId":"S0","configId":"mode","value":"ask"}}"#);
++        assert_eq!(o2.shapes[0].to_string(), r#"{"type":"thread.started","thread_id":"S0"}"#);
++        let o7 = ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":7,"result":{}}"#);
++        assert!(o7.send[0].contains(r#""method":"session/prompt""#) && !o7.send[0].contains("<backplane_instructions>"), "a resumed session is not told the rules again");
++    }
++    #[test] fn a_model_vibe_refuses_fails_the_turn_an_effort_or_mode_it_lacks_degrades_to_a_notice() {
++        let (mut a, t, mut u) = fresh("", "mistral-nope", "");
++        ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#); ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"S1"}}"#);
++        let bad = ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":5,"error":{"code":-32602,"message":"Unknown model: mistral-nope"}}"#);
++        assert_eq!(outs(&bad), r#"{"type":"turn.failed","message":"vibe refused the model mistral-nope: Unknown model: mistral-nope"}"#); assert!(a.done);
++        let (mut b, t2, mut u2) = fresh("S0", "", "xhigh");
++        ln(&mut b, &t2, &mut u2, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#);
++        let o2 = ln(&mut b, &t2, &mut u2, r#"{"jsonrpc":"2.0","id":2,"result":{}}"#);
++        assert_eq!(rid(&o2.send[0]), "6", "no model: the effort is the first step");
++        let no = ln(&mut b, &t2, &mut u2, r#"{"jsonrpc":"2.0","id":6,"error":{"code":-32602,"message":"thinking level xhigh is not one of this model's levels."}}"#);
++        assert_eq!(no.shapes[0].to_string(), r#"{"type":"notice","message":"vibe did not take the thinking effort xhigh: thinking level xhigh is not one of this model's levels"}"#);
++        assert!(no.send[0].contains(r#""configId":"mode""#), "the chain goes on");
++        let no7 = ln(&mut b, &t2, &mut u2, r#"{"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"mode ask is not available"}}"#);
++        assert_eq!(no7.shapes[0]["type"], "notice"); assert!(no7.send[0].contains(r#""method":"session/prompt""#), "a mode it lacks still runs the turn");
++        assert!(!b.done);
++    }
++    #[test] fn the_usage_vibe_reports_as_it_goes_rides_the_turns_end() {
++        let (mut a, t, mut u) = fresh("S0", "", "");
++        ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#); ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":2,"result":{}}"#); ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":7,"result":{}}"#);
++        let upd = ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S0","update":{"sessionUpdate":"usage_update","used":900,"size":131072,"cost":{"amount":0.01,"currency":"USD"},"_meta":{"steps":2,"promptTokens":23334,"completionTokens":31,"cachedTokens":1664,"totalTokens":24998}}}}"#);
++        assert_eq!(outs(&upd), "", "a usage notification reports nothing on its own");
++        let e = ln(&mut a, &t, &mut u, r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#);
++        assert_eq!(e.shapes.last().unwrap()["usage"], json!({"input_tokens":23334,"cached_input_tokens":1664,"cache_write_input_tokens":0,"output_tokens":31,"reasoning_output_tokens":0,"turn":true,"model":""}));
++        let (mut b, t2, mut u2) = fresh("S0", "", "");
++        ln(&mut b, &t2, &mut u2, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#); ln(&mut b, &t2, &mut u2, r#"{"jsonrpc":"2.0","id":2,"result":{}}"#); ln(&mut b, &t2, &mut u2, r#"{"jsonrpc":"2.0","id":7,"result":{}}"#);
++        let own = ln(&mut b, &t2, &mut u2, r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":50,"outputTokens":7,"cachedReadTokens":10,"thoughtTokens":2,"totalTokens":57}}}"#);
++        assert_eq!(own.shapes.last().unwrap()["usage"]["input_tokens"], 50, "the answer's own per-turn usage wins");
++    }
++    #[test] fn the_runtime_names_vibes_approval_policies_and_the_levels_its_models_take() {
++        assert_eq!((mode("approval-required"), mode("auto-accept-edits"), mode("auto"), mode("full-access")), ("ask", "accept-edits", "smart-approve", "auto-approve"));
++        assert_eq!(mode("anything-else"), "auto-approve");
++        assert_eq!(EFFORTS, ["off", "low", "medium", "high", "xhigh", "max"]);
++        assert!(hint("Not authenticated: run setup").contains("`vibe --setup`") && hint("boom") == "boom");
++    }
++    #[test] fn a_process_that_exits_early_says_signed_in_and_how_to_install() {
++        let d = VibeDriver::new(); assert_eq!(d.exit_why(1).unwrap(), GONE); assert!(d.install_hint().unwrap().contains("vibe --setup"));
++        let made = driver("vibe").unwrap(); assert_eq!(made.cli, "vibe-acp"); assert!(driver("grok").is_none());
++        assert_eq!(crate::agents::rules::exit_say(&d.exit_why(137).unwrap(), 137, ""), "agent was killed (signal 9, likely out of memory) (signal 9)");
++    }
++    #[test] fn stop_cancels_the_session_a_notification_answers_nothing() {
++        let mut d = VibeDriver::new(); assert!(d.on_stop().is_empty(), "no session yet: nothing to cancel");
++        d.a.sid = "S1".into();
++        assert_eq!(d.on_stop(), [r#"{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"S1"}}"#.to_string()]);
++    }
++    #[test] fn a_turn_through_the_driver_asks_and_answers_and_ends() {
++        let a = TurnIn { thread: "t".into(), cwd: "/tmp/p".into(), runtime: "approval-required".into(), text: "hi".into(), prompt: "R".into(), mcp_url: "http://u".into(), ..Default::default() };
++        let mut d = VibeDriver::new(); let st = d.start(&a); assert_eq!(st.len(), 1); assert!(st[0].contains(r#""method":"initialize""#));
++        let r1 = d.on_line(&serde_json::json!({"jsonrpc":"2.0","id":1,"result":{}}));
++        assert!(r1.send[0].contains("session/new") && r1.send[0].contains(r#""url":"http://u""#));
++        let r2 = d.on_line(&serde_json::json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"S"}}));
++        assert!(r2.send[0].contains(r#""configId":"mode""#) && r2.send[0].contains(r#""value":"ask""#), "approval-required runs as ask");
++        let ask = d.on_line(&serde_json::json!({"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"S","toolCall":{"toolCallId":"c1","title":"ls","kind":"execute","rawInput":{"command":"ls"}},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}));
++        assert_eq!(ask.shapes[0]["type"], "bp.ask", "the ask flag came from the runtime");
++        assert_eq!(d.answer(&ask.shapes[0]["request"], "accept"), vec![r#"{"jsonrpc":"2.0","id":"p1","result":{"outcome":{"outcome":"selected","optionId":"yes"}}}"#.to_string()]);
++        d.on_line(&serde_json::json!({"jsonrpc":"2.0","id":7,"result":{}}));
++        let e = d.on_line(&serde_json::json!({"jsonrpc":"2.0","id":3,"result":{}}));
++        assert_eq!(e.shapes.last().unwrap()["type"], "turn.completed"); assert!(d.a.done);
++    }
++    #[test] fn models_are_read_from_vibes_config_toml() {
++        let toml = "active_model = \"mistral-large-4-0\"\n\n[[models]]\nname = \"mistral-large-4-0\"\nalias = \"large\"\ndisplay_name = \"Mistral Large 4.0\"\n\n[[models]]\nname = \"mistral-codestral-2-0\"\n\n[[providers]]\nname = \"mistral\"\n";
++        let out = format!("{toml}!auth\tMistral\tconfigured\n");
++        assert_eq!(vibe_models(&out), ["mistral-large-4-0", "large", "mistral-codestral-2-0"], "the active model, each block's alias, a block without one its name");
++        let a = vibe_about("vibe-acp 3.2.9", &out);
++        assert_eq!(a["cli"], "vibe-acp 3.2.9");
++        assert_eq!(a["labels"]["default"], "Mistral Vibe's configured default");
++        assert_eq!(a["labels"]["large"], "mistral-large-4-0");
++        assert_eq!(a["labels"]["mistral-codestral-2-0"], Value::Null, "a model named only by its id shows no label of its own");
++        assert_eq!(a["efforts"]["default"], json!(["off", "low", "medium", "high", "xhigh", "max"]));
++        assert!(vibe_models("").is_empty() && vibe_about("", "")["labels"]["default"] == "Mistral Vibe's configured default");
++    }
++}
+diff --git a/native/host/src/agents/world.rs b/native/host/src/agents/world.rs
+index 0295141..a687a10 100644
+--- a/native/host/src/agents/world.rs
++++ b/native/host/src/agents/world.rs
+@@ -122,7 +122,7 @@ fn tracked(k: &str) -> bool { KEYS.iter().any(|p| k == *p || (p.ends_with('.') &
+ pub const CARRY_TEXT: &str = "Backplane restarted while you were working. Continue where you left off.";
+ 
+ /// The providers a message can pick up where a cut turn stopped: each resumes its own session by id (a process per turn), Claude with `--resume`.
+-pub const CARRIES: [&str; 8] = ["claude", "codex", "grok", "muse", "antigravity", "opencode", "pi", "omp"];
++pub const CARRIES: [&str; 9] = ["claude", "codex", "grok", "muse", "antigravity", "opencode", "pi", "omp", "vibe"];
+ /// A thread that may go on: the setting is on, it is live, has made progress since the last carry, and its agent can resume. One of the process-per-turn providers
+ /// needs a session to resume: with none the turn was cut before it began, and the note "continue where you left off" would reach an agent that knows nothing of it.
+ pub fn carry_may(t: &T, restart_continue: &str) -> bool {
+diff --git a/native/host/src/mcpx/project.rs b/native/host/src/mcpx/project.rs
+index d85d997..e7c6959 100644
+--- a/native/host/src/mcpx/project.rs
++++ b/native/host/src/mcpx/project.rs
+@@ -25,6 +25,7 @@ pub fn ambient_conflict(cwd: &str, provider: &str, agy_print: bool) -> Option<Pa
+         "muse" => &[".mcp.json"],
+         "antigravity" if agy_print => &[".agents/mcp_config.json"],
+         "antigravity" => &[".agents/mcp_config.json", ".gemini/settings.json"],
++        "vibe" => &[".vibe/config.toml", ".vibe/hooks.toml"],
+         _ => return None,
+     };
+     base(cwd).iter().flat_map(|dir| files.iter().map(move |f| dir.join(f))).find(|p| fs::symlink_metadata(p).is_ok())
+@@ -250,6 +251,13 @@ mod tests {
+         fs::write(d.join(".agents/mcp_config.json"), "{}").unwrap();
+         assert!(ambient_conflict(&cwd, "antigravity", true).is_some());
+         assert!(ambient_conflict(&cwd, "antigravity", false).is_some());
++        fs::create_dir(d.join(".vibe")).unwrap();
++        assert!(ambient_conflict(&cwd, "vibe", false).is_none(), "no Vibe file yet: nothing to conflict");
++        fs::write(d.join(".vibe/config.toml"), "active_model = \"example-model\"\n").unwrap();
++        assert_eq!(ambient_conflict(&cwd, "vibe", false), Some(d.join(".vibe/config.toml")));
++        fs::remove_file(d.join(".vibe/config.toml")).unwrap();
++        fs::write(d.join(".vibe/hooks.toml"), "[[hooks]]\n").unwrap();
++        assert_eq!(ambient_conflict(&cwd, "vibe", false), Some(d.join(".vibe/hooks.toml")), "Vibe's project hooks conflict the same way");
+     }
+ 
+     #[test]
+diff --git a/native/host/src/present/keys.rs b/native/host/src/present/keys.rs
+index 3b1ec46..2a07621 100644
+--- a/native/host/src/present/keys.rs
++++ b/native/host/src/present/keys.rs
+@@ -85,7 +85,7 @@ pub fn levels(provider: &str) -> &'static [&'static str] {
+     match provider { "claude" => &["low", "medium", "high", "xhigh", "max"], "codex" => &["low", "medium", "high", "xhigh", "max", "ultra", "persistent"], "grok" => &["low", "medium", "high"],
+         "muse" => &["minimal", "low", "medium", "high", "xhigh", "max"], "pi" => &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+         "omp" => &["off", "auto", "minimal", "low", "medium", "high", "xhigh", "max"],
+-        "antigravity" => &["minimal", "low", "medium", "high", "xhigh", "max"], _ => &[] } // antigravity: each model shows only the variants agy has (about.efforts)
++        "antigravity" => &["minimal", "low", "medium", "high", "xhigh", "max"], "vibe" => &["off", "low", "medium", "high", "xhigh", "max"], _ => &[] } // antigravity: each model shows only the variants agy has (about.efforts)
+ }
+ fn tokens(n: u64) -> String { if n >= 1_000_000 { format!("{}M", n / 1_000_000) } else if n >= 1000 { format!("{}k", n / 1000) } else { n.to_string() } }
+ /// Use.tail / Usage.text: the model chip's context tail from the thread's `usage.<id>` reading ("used/window")
+@@ -774,7 +774,7 @@ pub fn with_catalog(info: &Value, provider: &str, cat: &[Value]) -> Value {
+     out
+ }
+ /// The agents the picker offers, in its order, with what each is (dim beside its name: 0.14's ModelPick.product).
+-pub const AGENTS: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "Codex CLI"), ("grok", "Grok CLI"), ("muse", "Muse Code"), ("antigravity", "Google"), ("opencode", "OpenCode"), ("pi", "Pi"), ("omp", "Oh My Pi")];
++pub const AGENTS: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "Codex CLI"), ("grok", "Grok CLI"), ("muse", "Muse Code"), ("antigravity", "Google"), ("opencode", "OpenCode"), ("pi", "Pi"), ("omp", "Oh My Pi"), ("vibe", "Mistral Vibe")];
+ /// Effort.chips.about: the levels `model` of `provider` takes, its default ("") first: every valid level its CLI reports for that model
+ /// (or for `"default"` when the model has no entry of its own), falling back to `levels(provider)` when the CLI did not report any;
+ /// none when the model explicitly lists `[]` or the provider takes no effort.
+@@ -1931,7 +1931,7 @@ mod tests {
+     }
+     #[test] fn every_agent_lists_its_models_in_a_bot_chat_with_the_info_and_default_only_without() {
+         let mut m = info();
+-        for p in ["claude", "codex", "grok", "opencode", "muse", "antigravity", "pi", "omp"] { if !m[p].is_array() { m[p] = json!(["m1", "m2"]) } }
++        for p in ["claude", "codex", "grok", "opencode", "muse", "antigravity", "pi", "omp", "vibe"] { if !m[p].is_array() { m[p] = json!(["m1", "m2"]) } }
+         for (p, _) in AGENTS {
+             let with = picker_with(p, "", "", "", Some(&m));
+             let n = m[*p].as_array().map_or(0, |a| a.iter().filter(|x| x.as_str().map_or(false, |s| !s.is_empty() && s != "default")).count());
+diff --git a/native/host/src/present/onboard.rs b/native/host/src/present/onboard.rs
+index bad543e..e086025 100644
+--- a/native/host/src/present/onboard.rs
++++ b/native/host/src/present/onboard.rs
+@@ -127,6 +127,7 @@ pub const AGENTS: &[Agent] = &[
+     Agent { id: "opencode", name: "OpenCode", install: &[], guide: "https://opencode.ai", sign_in: "opencode auth login" },
+     Agent { id: "pi", name: "Pi", install: &[], guide: "https://pi.dev", sign_in: "pi, then /login" },
+     Agent { id: "omp", name: "Oh My Pi", install: &[], guide: "https://github.com/can1357/oh-my-pi", sign_in: "omp, then /login" },
++    Agent { id: "vibe-acp", name: "Mistral Vibe", install: &[], guide: "https://docs.mistral.ai/vibe/code/overview", sign_in: "vibe --setup" },
+ ];
+ fn install_cmd<'a>(a: &'a Agent, os: &str) -> &'a str { a.install.iter().find(|(p, _)| *p == os).map_or("", |(_, c)| *c) }
+ 
+@@ -1281,11 +1282,11 @@ mod tests {
+         let labels: Vec<String> = p["rows"].as_array().unwrap().iter().map(|r| s_(r, "label")).collect();
+         assert_eq!(&labels[..5], ["Claude Code", "Codex", "Antigravity", "Grok Build", "More agents"]);
+         assert!(labels.contains(&"KiCad".to_string()) && labels.contains(&"Git".to_string()));
+-        assert!(!labels.contains(&"Muse Code".to_string()), "folded");
++        assert!(!labels.contains(&"Muse Code".to_string()) && !labels.contains(&"Mistral Vibe".to_string()), "folded");
+         assert_eq!(row_of(&p, "Claude Code")["buttons"][0]["action"], "ob-install"); assert_eq!(p["next"], "Skip step");
+         let o = act(&s0, "h", &sess(json!({"@ob.step": "setup"})), &i, &desk(), "/h", "ob-more", "").unwrap(); assert_eq!(o.patch["drafts"]["@ob.more"], "1");
+         let open = at_with(&s0, json!({"@ob.step": "setup", "@ob.more": "1"}), &i);
+-        for n in ["Muse Code", "OpenCode", "Pi", "Oh My Pi"] { row_of(&open, n); }
++        for n in ["Muse Code", "OpenCode", "Pi", "Oh My Pi", "Mistral Vibe"] { row_of(&open, n); }
+         assert_eq!(row_of(&open, "More agents")["buttons"][0]["label"], "Hide");
+         // one accent: the first agent's own button, with Skip step and every other Install quiet
+         let accents = |p: &Value| p["rows"].as_array().unwrap().iter().flat_map(|r| r["buttons"].as_array().into_iter().flatten()).filter(|b| b["on"] == true).count();
+@@ -1311,7 +1312,7 @@ mod tests {
+         // Install another: the agent found stays where it is, the rest follow, each once
+         let all = at_with(&cst(c.clone(), &[]), json!({"@ob.step": "setup", "@ob.agents.all": "1", "@ob.more": "1"}), &i);
+         let al: Vec<String> = all["rows"].as_array().unwrap().iter().map(|r| s_(r, "label")).filter(|l| AGENTS.iter().any(|a| a.name == l) || l == "Coding agents" || l == "More agents").collect();
+-        assert_eq!(al, ["Coding agents", "Claude Code", "Codex", "Antigravity", "Grok Build", "More agents", "Muse Code", "OpenCode", "Pi", "Oh My Pi"]);
++        assert_eq!(al, ["Coding agents", "Claude Code", "Codex", "Antigravity", "Grok Build", "More agents", "Muse Code", "OpenCode", "Pi", "Oh My Pi", "Mistral Vibe"]);
+         assert_eq!(row_of(&all, "Coding agents")["buttons"][0]["label"], "Hide");
+         assert_eq!((row_of(&all, "Grok Build")["mark"].as_str(), row_of(&all, "Grok Build")["buttons"][0]["action"].as_str()), (Some("todo"), Some("ob-install")));
+         assert_eq!(row_of(&all, "Codex")["mark"], "todo");
+@@ -1333,19 +1334,20 @@ mod tests {
+             "opencode": {"path": "/x/opencode", "version": "1.2.0", "signed": "yes"},
+             "pi": {"path": "/x/pi", "version": "1.9.1", "signed": "yes"},
+             "omp": {"path": "/x/omp", "version": "19.4.11", "signed": "unknown", "support": {"state": "old", "version": "19.4.11", "min": "20.0.0"}},
++            "vibe-acp": {"path": "/x/vibe-acp", "version": "3.2.9", "signed": "unknown"},
+         });
+         let s0 = cst(c.clone(), &[]);
+         let f = Facts::of(&s0, &i);
+         let state = |id: &str| agent_state(&f, AGENTS.iter().find(|a| a.id == id).unwrap());
+-        assert_eq!([state("claude"), state("codex"), state("agy"), state("grok"), state("muse"), state("opencode"), state("pi"), state("omp")],
+-            [AgentState::SignIn, AgentState::Ready, AgentState::SignIn, AgentState::Missing, AgentState::Unsure, AgentState::Ready, AgentState::Ready, AgentState::Update]);
+-        assert_eq!(found_agents(&f).iter().map(|a| a.id).collect::<Vec<_>>(), ["codex", "opencode", "pi", "claude", "agy", "omp", "muse"]);
++        assert_eq!([state("claude"), state("codex"), state("agy"), state("grok"), state("muse"), state("opencode"), state("pi"), state("omp"), state("vibe-acp")],
++            [AgentState::SignIn, AgentState::Ready, AgentState::SignIn, AgentState::Missing, AgentState::Unsure, AgentState::Ready, AgentState::Ready, AgentState::Update, AgentState::Unsure]);
++        assert_eq!(found_agents(&f).iter().map(|a| a.id).collect::<Vec<_>>(), ["codex", "opencode", "pi", "claude", "agy", "omp", "muse", "vibe-acp"]);
+         let p = at(&s0, "setup", &i, &desk());
+         let labels: Vec<String> = p["rows"].as_array().unwrap().iter().map(|r| s_(r, "label")).collect();
+-        assert_eq!(&labels[..8], ["Coding agents", "Codex", "OpenCode", "Pi", "Claude Code", "Antigravity", "Oh My Pi", "Muse Code"], "{labels:?}");
++        assert_eq!(&labels[..9], ["Coding agents", "Codex", "OpenCode", "Pi", "Claude Code", "Antigravity", "Oh My Pi", "Muse Code", "Mistral Vibe"], "{labels:?}");
+         assert!(!labels.contains(&"Grok Build".to_string()) && !labels.contains(&"More agents".to_string()), "not installed: behind Install another");
+-        let marks: Vec<&str> = p["rows"].as_array().unwrap()[1..8].iter().map(|r| r["mark"].as_str().unwrap()).collect();
+-        assert_eq!(marks, ["done", "done", "done", "todo", "todo", "todo", "todo"]);
++        let marks: Vec<&str> = p["rows"].as_array().unwrap()[1..9].iter().map(|r| r["mark"].as_str().unwrap()).collect();
++        assert_eq!(marks, ["done", "done", "done", "todo", "todo", "todo", "todo", "todo"]);
+         // a sign-in found in the agent's own store reads as the ones that were asked do
+         assert_eq!(row_of(&p, "OpenCode")["note"], "Version 1.2.0. Connected."); assert_eq!(row_of(&p, "OpenCode")["buttons"], json!([]));
+         assert_eq!(row_of(&p, "Pi")["note"], "Version 1.9.1. Connected.");
+@@ -1354,7 +1356,8 @@ mod tests {
+         assert!(row_of(&p, "Antigravity")["note"].as_str().unwrap().contains("Not signed in"));
+         assert!(row_of(&p, "Muse Code")["note"].as_str().unwrap().ends_with("If it is not signed in yet, run muse login in a terminal."));
+         assert_eq!(row_of(&p, "Oh My Pi")["buttons"][0]["label"], "Update");
+-        // Install another shows the one that is missing, once; with all eight found there is nothing to offer
++        assert!(row_of(&p, "Mistral Vibe")["note"].as_str().unwrap().ends_with("If it is not signed in yet, run vibe --setup in a terminal.")); assert_eq!(row_of(&p, "Mistral Vibe")["buttons"][0]["value"], "vibe --setup");
++        // Install another shows the one that is missing, once; with all nine found there is nothing to offer
+         assert_eq!(row_of(&p, "Coding agents")["buttons"][0]["label"], "Install another");
+         let all = at_with(&s0, json!({"@ob.step": "setup", "@ob.agents.all": "1"}), &i);
+         assert_eq!(row_of(&all, "Grok Build")["buttons"][0]["action"], "ob-install");
+@@ -1410,7 +1413,7 @@ mod tests {
+         assert_eq!(agy_no["buttons"][0]["value"], "agy");
+         // a signed-out Antigravity alone does not finish the step (Claude, Codex and the rest not ready)
+         let mut alone = c.clone(); alone["agents"]["claude"]["signed"] = json!("no"); alone["agents"]["claude"]["who"] = json!("");
+-        for id in ["codex", "grok", "muse", "opencode", "pi", "omp"] { alone["agents"][id] = json!({}); } alone["accounts"] = json!({});
++        for id in ["codex", "grok", "muse", "opencode", "pi", "omp", "vibe-acp"] { alone["agents"][id] = json!({}); } alone["accounts"] = json!({});
+         assert_ne!(at(&cst(alone.clone(), &[]), "setup", &i, &desk())["state"], "done", "a signed-out Antigravity is not a ready agent");
+         alone["agents"]["agy"]["signed"] = json!("unknown");
+         assert_eq!(at(&cst(alone, &[]), "setup", &i, &desk())["state"], "done", "an Antigravity whose sign-in is unknown counts, as the other CLIs do");
+diff --git a/native/host/src/present/settings.rs b/native/host/src/present/settings.rs
+index 9a67633..f827d91 100644
+--- a/native/host/src/present/settings.rs
++++ b/native/host/src/present/settings.rs
+@@ -440,7 +440,7 @@ fn sandbox(st: &State, session: &Value, info: &Value) -> Vec<Value> {
+     view::rows(&get, &view::Page { caps: caps.as_ref(), projects: &projects, home: &home, draft: &typed })
+ }
+ 
+-const PROVIDERS: &[&str] = &["claude", "codex", "grok", "muse", "antigravity", "opencode", "pi", "omp"];
++const PROVIDERS: &[&str] = &["claude", "codex", "grok", "muse", "antigravity", "opencode", "pi", "omp", "vibe"];
+ /// Settings > Agents, as far as the hub knows it: the default provider and model for new threads and thinking. The page adds the failover order (`fallback`) and the writing model (`writing`) under it, both under Advanced.
+ fn agents(st: &State, info: &Value) -> Vec<Value> {
+     let models: Value = info["models"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+diff --git a/native/host/src/settings/agent_versions.rs b/native/host/src/settings/agent_versions.rs
+index 9a112a9..0d2f893 100644
+--- a/native/host/src/settings/agent_versions.rs
++++ b/native/host/src/settings/agent_versions.rs
+@@ -19,10 +19,11 @@ pub const TABLE: &[Support] = &[
+     Support { id: "opencode", title: "OpenCode", min: "2.3.0", tested: "2.3.0", update: &["upgrade"], page: "https://opencode.ai" },
+     Support { id: "pi", title: "Pi", min: "1.4.0", tested: "1.4.0", update: &["update", "--self"], page: "https://pi.dev" },
+     Support { id: "omp", title: "Oh My Pi", min: "18.18.8", tested: "18.18.8", update: &["update"], page: "https://github.com/can1357/oh-my-pi" },
++    Support { id: "vibe", title: "Mistral Vibe", min: "3.2.7", tested: "3.2.9", update: &[], page: "https://docs.mistral.ai/vibe/code/overview" },
+ ];
+ pub fn of(id: &str) -> Option<&'static Support> { TABLE.iter().find(|s| s.id == id) }
+-/// The program an agent runs as (Antigravity's is `agy`).
+-pub fn program(id: &str) -> &str { if id == "antigravity" { "agy" } else { id } }
++/// The program an agent runs as (Antigravity's is `agy`, Vibe's is `vibe-acp`).
++pub fn program(id: &str) -> &str { if id == "antigravity" { "agy" } else if id == "vibe" { "vibe-acp" } else { id } }
+ 
+ /// The first version number in a `--version` line ("codex-cli 0.169.0", "opencode v2.3.0", "omp/18.18.8", "2.1.322 (Claude Code)"): its parts.
+ pub fn parse(line: &str) -> Option<Vec<u64>> {
+@@ -82,7 +83,7 @@ mod tests {
+     }
+     #[test] fn version_lines_of_each_cli_parse() {
+         for (l, v) in [("2.1.322 (Claude Code)", "2.1.322"), ("codex-cli 0.169.0", "0.169.0"), ("grok 1.0.88 (2fe3608f7398) [stable]", "1.0.88"), ("Antigravity CLI 1.5.10", "1.5.10"),
+-            ("Muse Code 1.4.23 (1.4.23-R8977.1)", "1.4.23"), ("opencode v2.3.0", "2.3.0"), ("1.4.0", "1.4.0"), ("omp/18.18.8", "18.18.8")] { assert_eq!(parse(l).map(|p| dotted(&p)).as_deref(), Some(v), "{l}"); }
++            ("Muse Code 1.4.23 (1.4.23-R8977.1)", "1.4.23"), ("opencode v2.3.0", "2.3.0"), ("1.4.0", "1.4.0"), ("omp/18.18.8", "18.18.8"), ("vibe-acp 3.2.9", "3.2.9")] { assert_eq!(parse(l).map(|p| dotted(&p)).as_deref(), Some(v), "{l}"); }
+         assert_eq!(parse("/x/pi (--version failed: exit 127)"), None);
+     }
+     #[test] fn old_is_update_needed_newer_is_a_quiet_note_and_unreadable_is_not_old() {
+diff --git a/native/host/src/settings/models.rs b/native/host/src/settings/models.rs
+index 10bc193..58f62b8 100644
+--- a/native/host/src/settings/models.rs
++++ b/native/host/src/settings/models.rs
+@@ -77,7 +77,8 @@ pub fn about() -> Value {
+         "antigravity":{"cli":"","labels":{"default":"Antigravity's own default"}},
+         "opencode":{"cli":"","version":"","labels":{"default":"opencode's configured default"},"error":""},
+         "pi":{"cli":"","labels":{"default":"Pi's configured default"},"efforts":{"default":["off","minimal","low","medium","high"]}},
+-        "omp":{"cli":"","labels":{"default":"Oh My Pi's configured default"},"efforts":{"default":["off","auto","minimal","low","medium","high"]}}
++        "omp":{"cli":"","labels":{"default":"Oh My Pi's configured default"},"efforts":{"default":["off","auto","minimal","low","medium","high"]}},
++        "vibe":{"cli":"","labels":{"default":"Mistral Vibe's configured default"}}
+     })
+ }
+ 
+@@ -103,7 +104,7 @@ pub fn sanitize_model_now(provider: &str, model: &str) -> String {
+ }
+ /// The info for a machine whose CLIs have not been asked: Claude's aliases and nothing else.
+ pub fn builtin() -> String {
+-    json!({"claude":["fable","opus","sonnet","haiku"],"codex":[],"grok":[],"muse":[],"antigravity":[],"opencode":[],"pi":[],"omp":[],
++    json!({"claude":["fable","opus","sonnet","haiku"],"codex":[],"grok":[],"muse":[],"antigravity":[],"opencode":[],"pi":[],"omp":[],"vibe":[],
+         "agy":{"pin":AGY_PIN,"have":"","old":"","plat":true,"accts":[],"signed":[]},"about":about()}).to_string()
+ }
+ 
+@@ -192,8 +193,9 @@ pub fn favorite_rows(info: &Value, raw_favs: &str, cur_provider: &str, cur_model
+ 
+ #[cfg(test)]
+ mod tests {
+-    /// The JS hub's `models` info with no agent CLI installed (build/gpui/results/parity-current/recA/session-mobile.json).
+-    const JS: &str = r#"{"claude":["fable","opus","sonnet","haiku"],"codex":[],"grok":[],"muse":[],"antigravity":[],"opencode":[],"pi":[],"omp":[],"agy":{"pin":"1.3.0","have":"","old":"","plat":true,"accts":[],"signed":[]},"about":{"claude":{"cli":"","labels":{"default":"Claude Code's own default","fable":"Fable 5.1 · claude-fable-5-1","opus":"Opus 5.5 · claude-opus-5-5","sonnet":"Sonnet 5 · claude-sonnet-5","haiku":"Haiku 4.5 · claude-haiku-4-5"}},"codex":{"cli":"","labels":{"default":"Codex's configured default"}},"grok":{"cli":"","labels":{}},"muse":{"cli":"","labels":{}},"antigravity":{"cli":"","labels":{"default":"Antigravity's own default"}},"opencode":{"cli":"","version":"","labels":{"default":"opencode's configured default"},"error":""},"pi":{"cli":"","labels":{"default":"Pi's configured default"},"efforts":{"default":["off","minimal","low","medium","high"]}},"omp":{"cli":"","labels":{"default":"Oh My Pi's configured default"},"efforts":{"default":["off","auto","minimal","low","medium","high"]}}}}"#;
++    /// The JS hub's `models` info with no agent CLI installed (build/gpui/results/parity-current/recA/session-mobile.json), plus `vibe`:
++    /// this vendored patch adds Mistral Vibe beyond the JS hub, so its part is the patch's own, in the same shape.
++    const JS: &str = r#"{"claude":["fable","opus","sonnet","haiku"],"codex":[],"grok":[],"muse":[],"antigravity":[],"opencode":[],"pi":[],"omp":[],"vibe":[],"agy":{"pin":"1.3.0","have":"","old":"","plat":true,"accts":[],"signed":[]},"about":{"claude":{"cli":"","labels":{"default":"Claude Code's own default","fable":"Fable 5.1 · claude-fable-5-1","opus":"Opus 5.5 · claude-opus-5-5","sonnet":"Sonnet 5 · claude-sonnet-5","haiku":"Haiku 4.5 · claude-haiku-4-5"}},"codex":{"cli":"","labels":{"default":"Codex's configured default"}},"grok":{"cli":"","labels":{}},"muse":{"cli":"","labels":{}},"antigravity":{"cli":"","labels":{"default":"Antigravity's own default"}},"opencode":{"cli":"","version":"","labels":{"default":"opencode's configured default"},"error":""},"pi":{"cli":"","labels":{"default":"Pi's configured default"},"efforts":{"default":["off","minimal","low","medium","high"]}},"omp":{"cli":"","labels":{"default":"Oh My Pi's configured default"},"efforts":{"default":["off","auto","minimal","low","medium","high"]}},"vibe":{"cli":"","labels":{"default":"Mistral Vibe's configured default"}}}}"#;
+     #[test] fn models_info_is_the_js_hubs_for_a_machine_with_no_cli() { assert_eq!(super::builtin(), JS); }
+     #[test] fn connected_is_what_settings_shows_connected() {
+         let inv = serde_json::json!({"profiles":[{"provider":"codex","state":"connected"},{"provider":"claude","state":"expired"}],"defaultLogin":{"claude":{"state":"signed-out"},"grok":{"state":"known"}}}).to_string();
+@@ -299,7 +301,7 @@ mod picker_tests {
+         let row = |a: &str| p["providers"].as_array().unwrap().iter().find(|r| r["label"] == a).unwrap().clone();
+         assert_eq!((row("codex")["ok"].clone(), row("codex")["on"].clone(), row("codex")["note"].clone()), (json!(true), json!(true), json!("Codex CLI")));
+         assert_eq!((row("claude")["ok"].clone(), row("claude")["on"].clone(), row("claude")["note"].clone()), (json!(false), json!(false), json!("not installed")));
+-        for a in ["grok", "muse", "antigravity", "opencode", "pi", "omp"] { assert_eq!(row(a)["ok"], false, "{a}") }
++        for a in ["grok", "muse", "antigravity", "opencode", "pi", "omp", "vibe"] { assert_eq!(row(a)["ok"], false, "{a}") }
+         assert_eq!(p["models"].as_array().unwrap().iter().map(|m| m["value"].as_str().unwrap()).collect::<Vec<_>>(), ["", "gpt-6.1-sol"]);
+         let agents = picker_agents(Some(&info));
+         assert_eq!(agents["codex"]["ok"], true); assert_eq!(agents["codex"]["models"].as_array().unwrap().len(), 2); assert_eq!(agents["claude"]["ok"], false);
+diff --git a/native/host/src/settings/models_probe.rs b/native/host/src/settings/models_probe.rs
+index be7f676..e7d29cf 100644
+--- a/native/host/src/settings/models_probe.rs
++++ b/native/host/src/settings/models_probe.rs
+@@ -2,11 +2,12 @@
+ //! Settings > Agents and the `&` mentions read. Each CLI is asked the way 0.14 asked it, read-only and with no model turn:
+ //!   claude: an `initialize` control request (`claude -p --input-format stream-json`), answered before any model is called;
+ //!   codex: its own cache (`~/.codex/models_cache.json`); grok: `grok models`; muse: `muse serve`'s model/list; opencode: `opencode models` and
+-//!   `opencode auth list`; pi: `pi --list-models` (offline); omp: `omp models --json`; antigravity: what is installed under the home.
++//!   `opencode auth list`; pi: `pi --list-models` (offline); omp: `omp models --json`; antigravity: what is installed under the home;
++//!   vibe: its config.toml (VIBE_HOME, `~/.vibe`) and whether its sign-in's marker exists.
+ //! The window opens before any of this: the hub serves the list it found last time (`<home>/models.cache`) and probes after it, then every
+ //! 15 minutes; a list that changed is cached, pushed and every view is drawn again (`Hub::bump_views`). A copy of a real log probes nothing.
+ //! The parsers are pure and tested; `detect` is the only part that runs programs (through proc.rs, as agents).
+-use crate::agents::providers::{agy, muse, opencode};
++use crate::agents::providers::{agy, muse, opencode, vibe};
+ use crate::hub::Hub;
+ use crate::proc::{self, Kind};
+ use serde_json::{json, Map, Value};
+@@ -183,6 +184,7 @@ pub fn version_line(out: &str) -> String { out.lines().map(str::trim).find(|l| !
+ pub struct Found {
+     pub claude: Option<(String, Vec<Value>)>, pub codex: Option<(String, String)>, pub grok: Option<(String, String)>, pub muse: Option<(String, Vec<Value>)>,
+     pub opencode: Option<(String, String)>, pub pi: Option<(String, Vec<(String, bool)>)>, pub omp: Option<(String, Vec<Value>)>, pub agy: agy::Info,
++    pub vibe: Option<(String, String)>,
+ }
+ /// Models.found: the `models` info (a JSON text) from what was found: None is an agent that is not installed.
+ pub fn info_of(f: &Found) -> String {
+@@ -195,8 +197,9 @@ pub fn info_of(f: &Found) -> String {
+     let (oc, oca) = match &f.opencode { Some((v, o)) => (opencode::models(o), opencode::about(v, o)), None => (vec![], opencode::about("", "")) };
+     let (pi, pia) = match &f.pi { Some((v, rows)) => (rows.iter().map(|r| r.0.clone()).collect(), pi_about(v, rows)), None => (vec![], none("pi")) };
+     let (om, oma) = match &f.omp { Some((v, xs)) => (xs.iter().map(|o| gs(o, "selector").to_string()).filter(|s| !s.is_empty()).collect(), omp_about(v, xs)), None => (vec![], none("omp")) };
+-    let mut info = json!({"claude": cl, "codex": cx, "grok": gk, "muse": ms, "antigravity": agy::info_models(&f.agy), "opencode": oc, "pi": pi, "omp": om, "agy": agy::info_json(&f.agy), "probed": true,
+-        "about": {"claude": cla, "codex": cxa, "grok": gka, "muse": msa, "antigravity": agy::info_about(&f.agy), "opencode": oca, "pi": pia, "omp": oma}});
++    let (vb, vba) = match &f.vibe { Some((v, o)) => (vibe::vibe_models(o), vibe::vibe_about(v, o)), None => (vec![], none("vibe")) };
++    let mut info = json!({"claude": cl, "codex": cx, "grok": gk, "muse": ms, "antigravity": agy::info_models(&f.agy), "opencode": oc, "pi": pi, "omp": om, "vibe": vb, "agy": agy::info_json(&f.agy), "probed": true,
++        "about": {"claude": cla, "codex": cxa, "grok": gka, "muse": msa, "antigravity": agy::info_about(&f.agy), "opencode": oca, "pi": pia, "omp": oma, "vibe": vba}});
+     super::agent_versions::mark(&mut info); // each found CLI's version against the supported ones
+     info.to_string()
+ }
+@@ -285,6 +288,12 @@ fn codex_cache_path() -> PathBuf {
+         .unwrap_or_else(|| PathBuf::from(crate::plat::dirs::home_or_empty()).join(".codex")).join("models_cache.json")
+ }
+ 
++/// Vibe's home (env VIBE_HOME, else the person's `~/.vibe`): its config.toml and its sign-in's marker live there.
++fn vibe_home() -> PathBuf {
++    std::env::var_os("VIBE_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
++        .unwrap_or_else(|| PathBuf::from(crate::plat::dirs::home_or_empty()).join(".vibe"))
++}
++
+ /// Models.detect: every agent at once; one that is not installed (or blocked: a stand-in folder without it) is None.
+ pub async fn detect(home: &Path) -> Found {
+     let cli = crate::agents::proc::Cli::from_env();
+@@ -311,6 +320,13 @@ pub async fn detect(home: &Path) -> Found {
+         Some((v, out)) };
+     let pi = async { let p = at("pi")?; let v = version(&p).await; let o = run(&p, &["--list-models"], &[("PI_OFFLINE", "1")], Duration::from_secs(30)).await.map_or(String::new(), |r| r.1); Some((v, pi_rows(&o))) };
+     let omp = async { let p = at("omp")?; let v = version(&p).await; let o = run(&p, &["models", "--json"], &[], Duration::from_secs(30)).await.map_or(String::new(), |r| r.1); Some((v, omp_list(&o))) };
++    let vibe = async { let p = at("vibe-acp")?; let v = version(&p).await;
++        let h = vibe_home();
++        // Vibe lists its models from its config alone (no CLI call): the probe reads the same file, and asks only whether its sign-in's
++        // marker exists — never what it holds, and never the .env beside it.
++        let mut out = std::fs::read_to_string(h.join("config.toml")).unwrap_or_default();
++        if h.join("auth_mechanism.json").exists() { out.push_str("!auth\tMistral\tconfigured\n"); }
++        Some((v, out)) };
+     let ag = async {
+         let root = agy::root(&home.to_string_lossy());
+         let mut i = agy::probe_dir(Path::new(&root));
+@@ -325,8 +341,8 @@ pub async fn detect(home: &Path) -> Found {
+             // the driver maps a thread's model and effort to agy's variant id from this list (kept only when agy listed something)
+             if !i.cli_models.is_empty() { let _ = std::fs::create_dir_all(&root); let _ = std::fs::write(agy::bases_path(&home.to_string_lossy()), agy::bases_json(&agy::fold(&i.cli_models))); } } }
+         i };
+-    let (claude, codex, grok, muse, opencode, pi, omp, agy) = tokio::join!(claude, codex, grok, muse, oc, pi, omp, ag);
+-    Found { claude, codex, grok, muse, opencode, pi, omp, agy }
++    let (claude, codex, grok, muse, opencode, pi, omp, agy, vibe) = tokio::join!(claude, codex, grok, muse, oc, pi, omp, ag, vibe);
++    Found { claude, codex, grok, muse, opencode, pi, omp, agy, vibe }
+ }
+ 
+ /// One detection: a list that differs from the one in force is cached, pushed to every client and every view is drawn again. Answers whether it changed.
+@@ -449,10 +465,21 @@ mod tests {
+     }
+     #[test] fn the_info_says_what_is_installed_and_the_cache_reads_back() {
+         let none = info_of(&Found::default()); let v: Value = serde_json::from_str(&none).unwrap();
+-        assert_eq!(v["claude"], json!(["fable", "opus", "sonnet", "haiku"])); assert_eq!(v["codex"], json!([])); assert_eq!(v["about"]["codex"]["cli"], ""); assert_eq!(v["about"]["opencode"]["cli"], ""); assert_eq!(v["probed"], true, "the agents were asked: an empty cli is one not installed");
++        assert_eq!(v["claude"], json!(["fable", "opus", "sonnet", "haiku"])); assert_eq!(v["codex"], json!([])); assert_eq!(v["vibe"], json!([]));
++        assert_eq!(v["about"]["codex"]["cli"], ""); assert_eq!(v["about"]["opencode"]["cli"], ""); assert_eq!(v["about"]["vibe"]["cli"], ""); assert_eq!(v["probed"], true, "the agents were asked: an empty cli is one not installed");
+         let f = Found { codex: Some(("codex 1".into(), r#"{"models":[{"slug":"g","visibility":"list"}]}"#.into())), claude: Some(("c 2".into(), claude_listed(CLAUDE))), ..Default::default() };
+         let v: Value = serde_json::from_str(&info_of(&f)).unwrap(); assert_eq!(v["codex"], json!(["g"])); assert_eq!(v["about"]["codex"]["cli"], "codex 1"); assert_eq!(v["claude"][0], "opus");
+         let i = info_of(&f); assert_eq!(cache_read(&cache_text(&i)).as_deref(), Some(i.as_str())); assert_eq!(cache_read("{}\n"), None); assert_eq!(cache_read(""), None);
++        // vibe: its config.toml is its list, and the probe's "!auth" line rides along without being one of the models
++        let toml = "active_model = \"mistral-large-4-0\"\n\n[[models]]\nname = \"mistral-large-4-0\"\nalias = \"large\"\n";
++        let f = Found { vibe: Some(("vibe-acp 3.2.9".into(), format!("{toml}!auth\tMistral\tconfigured\n"))), ..Default::default() };
++        let v: Value = serde_json::from_str(&info_of(&f)).unwrap();
++        assert_eq!(v["vibe"], json!(["mistral-large-4-0", "large"]));
++        assert_eq!(v["about"]["vibe"]["cli"], "vibe-acp 3.2.9");
++        assert_eq!(v["about"]["vibe"]["labels"]["default"], "Mistral Vibe's configured default");
++        assert_eq!(v["about"]["vibe"]["labels"]["large"], "mistral-large-4-0");
++        assert_eq!(v["about"]["vibe"]["efforts"]["default"], json!(["off", "low", "medium", "high", "xhigh", "max"]));
++        assert_eq!(v["about"]["vibe"]["support"]["version"], "3.2.9", "its CLI line is marked against the supported ones like any other agent's");
+     }
+     #[cfg(unix)] #[tokio::test] async fn ask_waits_for_graceful_exit_before_killing() {
+         use crate::plat::fs::PermissionsExt as _;
+diff --git a/native/host/src/settings/onboard.rs b/native/host/src/settings/onboard.rs
+index c4ea16b..4ea8376 100644
+--- a/native/host/src/settings/onboard.rs
++++ b/native/host/src/settings/onboard.rs
+@@ -205,7 +205,7 @@ async fn agents(cli: &crate::agents::proc::Cli) -> Value {
+         };
+         let (v_res, (signed, who)) = tokio::join!(v_fut, s_fut);
+         let version = v_res.filter(|r| r.0 == 0).map_or(String::new(), |r| version_of(&r.1));
+-        let support = super::agent_versions::verdict(if a.id == "agy" { "antigravity" } else { a.id }, &version); // the same verdict the picker reads
++        let support = super::agent_versions::verdict(if a.id == "agy" { "antigravity" } else if a.id == "vibe-acp" { "vibe" } else { a.id }, &version); // the same verdict the picker reads
+         (a.id, json!({"path": path, "version": version, "signed": signed, "who": who, "support": support}))
+     })).await;
+     let mut m = serde_json::Map::new();
+diff --git a/native/host/src/settings/provider_notice.rs b/native/host/src/settings/provider_notice.rs
+index 57f33b8..b8ad61e 100644
+--- a/native/host/src/settings/provider_notice.rs
++++ b/native/host/src/settings/provider_notice.rs
+@@ -49,7 +49,7 @@ pub fn rewrite_remote_reply(mut frame: Value, machine: &str) -> Value {
+     frame
+ }
+ 
+-const NON_ACCOUNT_PROVIDERS: &[&str] = &["grok", "muse", "antigravity", "opencode", "pi", "omp"];
++const NON_ACCOUNT_PROVIDERS: &[&str] = &["grok", "muse", "antigravity", "opencode", "pi", "omp", "vibe"];
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub struct Notice {
