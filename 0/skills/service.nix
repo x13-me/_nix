@@ -1,5 +1,4 @@
 {
-  _inputs,
   config,
   lib,
   pkgs,
@@ -8,9 +7,9 @@
 let
   cfg = config.services.agent-skills;
 
-  # Referenced directly so the units survive a host trimming
-  # systemPackages, which otherwise ships this via common.
-  skillsCli = _inputs.numtide-llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.skills;
+  # Kept explicit for the unit as well as the session package list, so the
+  # unit does not depend on a host's systemPackages composition.
+  skillsCli = pkgs.llm-agents.skills;
 
   # The CLI takes one -s flag per skill, not a list.
   addSource =
@@ -18,6 +17,8 @@ let
     "${skillsCli}/bin/skills add ${source} -g ${lib.concatMapStringsSep " " (s: "-s ${s}") skills} -y";
 in
 {
+  imports = [ ../llm-agents ];
+
   options = {
     services = {
       agent-skills = {
@@ -115,6 +116,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    environment.systemPackages = [ skillsCli ];
+
     # User units, not system units with User=: the CLI resolves ~/.agents
     # and gh/git auth off the user's home.
     systemd.user.services.agent-skills = {
