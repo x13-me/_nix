@@ -100,5 +100,4 @@ in
 {
   helium-appimage = pkg-appimage;
   helium-tarball = pkg-tarball;
-  default = pkg-tarball;
 }

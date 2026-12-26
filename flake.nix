@@ -130,7 +130,7 @@
       flakeImports =
         modName:
         if builtins.pathExists (./0/${modName}/flake-imports.nix) then
-          import (./0/${modName}/flake-imports.nix) inputs
+          import ./0/${modName}/flake-imports.nix inputs
         else
           [ ];
 
@@ -171,9 +171,8 @@
       overlayModule = { ... }: {
         nixpkgs.overlays = [ overlay ];
       };
-    in
-    {
-      nixosModules = modules // {
+
+      allNixosModules = modules // {
         overlay = overlayModule;
         default = {
           imports = [
@@ -186,8 +185,37 @@
           };
         };
       };
+    in
+    {
+      nixosModules = allNixosModules;
 
-      packages = forAllSystems (system: mkPackages nixpkgs.legacyPackages.${system} system);
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          all = mkPackages pkgs system;
+
+          # Evaluate each module (except the bare overlay) in a minimal NixOS
+          # system and take the toplevel. The overlay module is skipped: it
+          # only sets nixpkgs.overlays and produces a near-empty toplevel.
+          moduleToplevels = nixpkgs.lib.mapAttrs (
+            name: module:
+            import ./0/module-toplevel.nix {
+              inherit module system nixpkgs;
+            }
+          ) (nixpkgs.lib.filterAttrs (n: _: n != "overlay") allNixosModules);
+        in
+        all
+        // {
+          default = pkgs.linkFarm "${system}" (
+            (nixpkgs.lib.mapAttrsToList (name: path: { inherit name path; }) all)
+            ++ (nixpkgs.lib.mapAttrsToList (name: path: {
+              name = "module-${name}";
+              path = path;
+            }) moduleToplevels)
+          );
+        }
+      );
 
       overlays.default = overlay;
 

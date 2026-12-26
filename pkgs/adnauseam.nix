@@ -12,5 +12,4 @@ let
 in
 {
   inherit adnauseam;
-  default = adnauseam;
 }
