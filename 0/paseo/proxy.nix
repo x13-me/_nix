@@ -38,6 +38,7 @@ in
       nginx = {
         virtualHosts = {
           ${vhost} = {
+            onlySSL = true;
             enableACME = true;
             acmeRoot = null;
 
