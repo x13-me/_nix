@@ -1,0 +1,27 @@
+[package]
+name = "decide"
+version = "0.1.0"
+edition = "2021"
+
+# The staticlib links beside the C that bend emits from src/main.bend; the
+# rlib target exists so `cargo test` can link the integration tests.
+[lib]
+name = "translator"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }
+# raw_value keeps the upstream's probabilities bytes verbatim in the envelope.
+serde_json = { version = "=1.0.157", features = ["raw_value"] }
+# rustls (not the outdated rustls-tls name) is the TLS stack; the full rustls
+# feature selects the aws-lc-rs provider, so the Nix build supplies cmake.
+reqwest = { version = "=0.13.5", default-features = false, features = [
+  "blocking",
+  "rustls",
+] }
+
+[dev-dependencies]
+serde_json = "=1.0.157"
+
+[profile.release]
+panic = "unwind"

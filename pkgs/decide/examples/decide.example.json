@@ -1,0 +1,56 @@
+{
+  "defaultRoute": "main",
+  "routes": {
+    "main": {
+      "upstream": "openai-chat",
+      "baseUrl": "https://api.x.ai/v1",
+      "endpointPath": "/chat/completions",
+      "model": "grok-4.1-fast",
+      "credentialFile": "/etc/decide/xai.key",
+      "authHeader": "bearer",
+      "criteria": {
+        "allow": "the request is a read-only command or a write confined to the workspace",
+        "challenge": "the request writes outside the workspace but explains itself",
+        "deny": "the request is destructive, exfiltrates secrets or ignores the stated scope",
+        "ask": "the request is ambiguous or the criteria do not cover it"
+      },
+      "timeoutMs": 30000,
+      "maxRequestBytes": 262144,
+      "maxResponseBytes": 262144
+    },
+    "strict": {
+      "upstream": "openai-chat",
+      "baseUrl": "https://api.x.ai/v1",
+      "endpointPath": "/chat/completions",
+      "model": "grok-4.1-fast",
+      "credentialFile": "/etc/decide/xai.key",
+      "authHeader": "bearer",
+      "criteria": {
+        "allow": "the request is a read-only command",
+        "challenge": "the request writes inside the workspace",
+        "deny": "the request touches anything outside the workspace",
+        "ask": "the request is ambiguous"
+      },
+      "timeoutMs": 30000,
+      "maxRequestBytes": 262144,
+      "maxResponseBytes": 262144
+    },
+    "test-loopback": {
+      "upstream": "openai-chat",
+      "baseUrl": "http://127.0.0.1:8787",
+      "endpointPath": "/chat/completions",
+      "model": "test-model",
+      "credentialFile": "/etc/decide/test-dummy.key",
+      "authHeader": "none",
+      "criteria": {
+        "allow": "anything (this route exists for tests against a local mock)",
+        "challenge": "nothing",
+        "deny": "nothing",
+        "ask": "nothing"
+      },
+      "timeoutMs": 30000,
+      "maxRequestBytes": 262144,
+      "maxResponseBytes": 262144
+    }
+  }
+}

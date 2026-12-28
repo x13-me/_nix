@@ -1,0 +1,6 @@
+# Build outputs (build.sh writes these; the Nix packaging sets OUT=build)
+bin/
+
+# Cargo local state under the crate
+src/rust/target/
+src/rust/Cargo.lock.orig
