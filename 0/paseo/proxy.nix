@@ -44,6 +44,7 @@ in
         virtualHosts = {
           ${vhost} = {
             onlySSL = true;
+            http2 = false;
             enableACME = true;
             acmeRoot = null;
 
