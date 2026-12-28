@@ -24,10 +24,6 @@
       inputs.nixpkgs.follows = "nixpkgs-unstable";
       url = "git+https://forgejo.spacetime.technology/arbel/ssh-askpass";
     };
-    armbian-kernel = {
-      inputs.nixpkgs.follows = "nixpkgs-26_11";
-      url = "github:x13-me/armbian-kernel";
-    };
     atuin = {
       inputs.nixpkgs.follows = "nixpkgs-unstable";
       url = "github:atuinsh/atuin";

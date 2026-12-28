@@ -38,8 +38,6 @@ in
       )
     ];
 
-    # The former armbian-kernel NixOS module only set these two options; it
-    # shipped no kernel or DTB that this board ever used.
     hardware.enableAllHardware = lib.mkForce false;
 
     boot = {
