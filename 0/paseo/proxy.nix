@@ -10,7 +10,7 @@
 let
   cfg = config.services.paseo;
   proxy = cfg.proxy;
-  vhost = "paseo.${config.networking.fqdn}";
+  vhost = proxy.hostname;
 in
 {
   options = {
@@ -20,7 +20,12 @@ in
           enable = lib.mkOption {
             type = lib.types.bool;
             default = true;
-            description = "nginx TLS proxy in front of the daemon. Requires a DNS record for `paseo.<fqdn>` pointing at this host's LAN address and the ACME environment file; nginx retries cert issuance until both exist.";
+            description = "nginx TLS proxy in front of the daemon. Requires a DNS record for the configured hostname pointing at this host's LAN address and the ACME environment file; nginx retries cert issuance until both exist.";
+          };
+          hostname = lib.mkOption {
+            type = lib.types.str;
+            default = "paseo.${config.networking.fqdn}";
+            description = "Public hostname the proxy activates on. Used both as the nginx vhost name and as the entry allowlisted in the daemon's Host check, so proxied WebSocket clients pass DNS-rebinding protection.";
           };
         };
       };
@@ -59,6 +64,10 @@ in
           };
         };
       };
+      # Env var, not settings: types.attrs merges shallowly (foldl' //), so a
+      # settings leaf would collide with service.nix's daemon attrset and one
+      # would silently drop the other. Env vars merge per key via attrsOf.
+      paseo.environment.PASEO_HOSTNAMES = vhost;
     };
   };
 }
