@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bump pkgs/backplane-versions.nix to the latest stable BackplaneWorks/Backplane
+# Bump pkgs/backplane/versions.nix to the latest stable BackplaneWorks/Backplane
 # release. Nightlies are marked prerelease upstream, so releases/latest always
 # resolves to a stable tag. Both tarball hashes are discovered with
 # `nix store prefetch-file` (platform-independent, so no build is needed).
@@ -10,7 +10,7 @@ repo="BackplaneWorks/Backplane"
 api_base="https://api.github.com/repos/${repo}"
 download_base="https://github.com/${repo}/releases/download"
 
-versions_file="pkgs/backplane-versions.nix"
+versions_file="pkgs/backplane/versions.nix"
 
 ci=false
 if echo "$@" | grep -qoE '(--ci)'; then

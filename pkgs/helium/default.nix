@@ -1,16 +1,22 @@
 # Helium browser packages, migrated from x13-me/helium-nix.
-# Versions/hashes live in ./helium-versions.nix (bumped by
+# Versions/hashes live in ./versions.nix (bumped by
 # .github/scripts/update-helium.sh).
-{ pkgs, system, lib }:
+{
+  pkgs,
+  system,
+  lib,
+}:
 let
-  data = import ./helium-versions.nix;
+  data = import ./versions.nix;
   version = data.version;
   hashes = data.systems.${system};
   baseUrl = "https://github.com/imputnet/helium-linux/releases/download/${version}";
-  arch = {
-    "x86_64-linux" = "x86_64";
-    "aarch64-linux" = "arm64";
-  }.${system};
+  arch =
+    {
+      "x86_64-linux" = "x86_64";
+      "aarch64-linux" = "arm64";
+    }
+    .${system};
 
   pkg-appimage = pkgs.appimageTools.wrapType2 rec {
     pname = "helium";

@@ -1,6 +1,10 @@
 # AdNauseam unpacked Chromium extension, migrated from
 # x13-me/AdNauseam-nix-store.
-{ pkgs, system, lib }:
+{
+  pkgs,
+  system,
+  lib,
+}:
 let
   version = "3.29.4";
   hash = "sha256-feXZ6SHlEECIkXcRLXM11wKVpCLrcA5HG/tJpmZ/AtU=";

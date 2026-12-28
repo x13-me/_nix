@@ -6,7 +6,7 @@
   ...
 }:
 let
-  # Prebuilt Backplane (desktop and hub), repacked by pkgs/backplane.nix and
+  # Prebuilt Backplane (desktop and hub), repacked by pkgs/backplane/default.nix and
   # exposed as pkgs.backplane through the flake overlay.
   backplanePackage = pkgs.backplane;
   # Mechanical CAD for the hub's agents, on the session PATH and the unit PATH.

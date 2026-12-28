@@ -1,5 +1,5 @@
 # Backplane prebuilt release repack (desktop, hub, helpers, embedded Chromium).
-# Versions/hashes live in ./backplane-versions.nix (bumped by
+# Versions/hashes live in ./versions.nix (bumped by
 # .github/scripts/updaters/update-backplane.sh). Upstream ships a native
 # tarball per release; this repackages it with autoPatchelf and an FHS root for
 # the KiCad runtime, mirroring backplane-flake's packaging.
@@ -9,7 +9,7 @@
   lib,
 }:
 let
-  data = import ./backplane-versions.nix;
+  data = import ./versions.nix;
   platform = data.systems.${system} or (throw "Backplane has no packaged release for ${system}");
 
   # Upstream's shell-based integrations resolve these programs through PATH.

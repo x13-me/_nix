@@ -135,14 +135,20 @@
 
       modules = nixpkgs.lib.genAttrs modNames mkMod;
 
-      # Packages shipped by this flake live in ./pkgs, one file per project,
-      # each a function { pkgs, system, lib } returning an attrset of
-      # derivations. Drop a file in to ship another project.
-      pkgsFiles = map (f: ./pkgs + "/${f}") (
-        nixpkgs.lib.filter (
-          f: nixpkgs.lib.hasSuffix ".nix" f && !(nixpkgs.lib.hasSuffix "-versions.nix" f)
-        ) (builtins.attrNames (builtins.readDir ./pkgs))
-      );
+      # Packages shipped by this flake live in ./pkgs, one directory per
+      # project with a default.nix, each a function { pkgs, system, lib }
+      # returning an attrset of derivations. Drop a directory in to ship
+      # another project.
+      pkgsFiles = nixpkgs.lib.concatMap (
+        name:
+        let
+          type = (builtins.readDir ./pkgs).${name};
+          path = ./pkgs + "/${name}";
+        in
+        nixpkgs.lib.optional (type == "directory" && builtins.pathExists (path + "/default.nix")) (
+          path + "/default.nix"
+        )
+      ) (builtins.attrNames (builtins.readDir ./pkgs));
 
       mkPackages =
         pkgs: system:

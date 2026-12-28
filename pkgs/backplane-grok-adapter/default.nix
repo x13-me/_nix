@@ -4,7 +4,7 @@
   lib,
 }:
 let
-  data = import ./backplane-grok-adapter-versions.nix;
+  data = import ./versions.nix;
   archive = data.bend.systems.${system};
 
   bend = pkgs.stdenv.mkDerivation {
@@ -33,7 +33,7 @@ in
     pname = "backplane-grok-adapter";
     version = data.version;
 
-    src = ./backplane-grok-adapter/src;
+    src = ./src;
 
     nativeBuildInputs = [
       bend

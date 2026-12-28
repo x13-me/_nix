@@ -65,7 +65,7 @@ check_api_response() {
 }
 
 get_current_version() {
-  grep -oE 'version = "[^"]+";' pkgs/helium-versions.nix | sed 's/version = "//;s/";//'
+  grep -oE 'version = "[^"]+";' pkgs/helium/versions.nix | sed 's/version = "//;s/";//'
 }
 
 prefetch() {
@@ -82,7 +82,7 @@ update_flake() {
 }
 
 write_versions_nix() {
-  cat > pkgs/helium-versions.nix << EOF
+  cat > pkgs/helium/versions.nix << EOF
 {
   version = "$1";
   systems = {
@@ -143,7 +143,7 @@ main() {
   new_x86_64_appimage=$(prefetch "${base_url}-x86_64.AppImage")
   new_x86_64_tarball=$(prefetch "${base_url}-x86_64_linux.tar.xz")
 
-  echo "Updating pkgs/helium-versions.nix..."
+  echo "Updating pkgs/helium/versions.nix..."
   write_versions_nix \
     "$remote_version" \
     "$new_aarch64_appimage" \

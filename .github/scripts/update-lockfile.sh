@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the shipped projects' updaters in .github/scripts/updaters/ (they bump
-# pkgs/*-versions.nix), then `nix flake update`, report whether anything changed
+# pkgs/*/versions.nix), then `nix flake update`, report whether anything changed
 # via the `changed` step output, and leave the changes in the working tree (the
 # caller uploads flake.lock + pkgs as an artifact).
 set -euo pipefail
