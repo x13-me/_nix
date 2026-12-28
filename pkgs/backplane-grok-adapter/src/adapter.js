@@ -1,0 +1,31 @@
+function adapter_unsupported() {
+  io_fail(38);
+}
+io_eff(CID(Adapter.start), adapter_unsupported);
+io_eff(CID(Adapter.push_arg), adapter_unsupported);
+io_eff(CID(Adapter.first_arg), adapter_unsupported);
+io_eff(CID(Adapter.is_billing), adapter_unsupported);
+io_eff(CID(Adapter.is_turn), adapter_unsupported);
+io_eff(CID(Adapter.mode_value), adapter_unsupported);
+io_eff(CID(Adapter.effort_value), adapter_unsupported);
+io_eff(CID(Adapter.model_value), adapter_unsupported);
+io_eff(CID(Adapter.effort_support), adapter_unsupported);
+io_eff(CID(Adapter.recovery_on), adapter_unsupported);
+io_eff(CID(Adapter.version_line), adapter_unsupported);
+io_eff(CID(Adapter.models_text), adapter_unsupported);
+io_eff(CID(Adapter.billing_reply), adapter_unsupported);
+io_eff(CID(Adapter.read_stdin_line), adapter_unsupported);
+io_eff(CID(Adapter.guard), adapter_unsupported);
+io_eff(CID(Adapter.spawn_child), adapter_unsupported);
+io_eff(CID(Adapter.pump), adapter_unsupported);
+io_eff(CID(Adapter.bp_send), adapter_unsupported);
+io_eff(CID(Adapter.vibe_send), adapter_unsupported);
+io_eff(CID(Adapter.reply_result_like), adapter_unsupported);
+io_eff(CID(Adapter.cfg_line), adapter_unsupported);
+io_eff(CID(Adapter.recover_new_line), adapter_unsupported);
+io_eff(CID(Adapter.session_payload), adapter_unsupported);
+io_eff(CID(Adapter.notice_line), adapter_unsupported);
+io_eff(CID(Adapter.cancel_line), adapter_unsupported);
+io_eff(CID(Adapter.session_id_of), adapter_unsupported);
+io_eff(CID(Adapter.model_of), adapter_unsupported);
+io_eff(CID(Adapter.teardown), adapter_unsupported);
