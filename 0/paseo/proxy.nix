@@ -8,6 +8,9 @@
   ...
 }:
 let
+  allowRules = lib.concatMapStringsSep "\n" (
+    cidr: "              allow ${cidr};"
+  ) proxy.allowedClients;
   cfg = config.services.paseo;
   proxy = cfg.proxy;
   vhost = proxy.hostname;
@@ -17,6 +20,17 @@ in
     services = {
       paseo = {
         proxy = {
+          # TODO: v4 only for now — LAN v6 sources are denied and fall back to
+          # the relay until v6 ranges are added to this default.
+          allowedClients = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [
+              "10.0.0.0/8"
+              "172.16.0.0/12"
+              "192.168.0.0/16"
+            ];
+            description = "Source CIDR ranges allowed to reach the proxy vhost. Clients outside these ranges get 403 from this vhost only and should use the relay; an empty list denies all clients.";
+          };
           enable = lib.mkOption {
             type = lib.types.bool;
             default = true;
@@ -41,6 +55,7 @@ in
 
     services = {
       nginx = {
+        enable = lib.mkDefault true;
         virtualHosts = {
           ${vhost} = {
             onlySSL = true;
@@ -55,6 +70,8 @@ in
             };
 
             extraConfig = ''
+              ${allowRules}
+              deny all;
               client_max_body_size 256m;
               proxy_read_timeout 1h;
               proxy_send_timeout 1h;
