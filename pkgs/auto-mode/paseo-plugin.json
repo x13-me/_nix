@@ -1,0 +1,9 @@
+{
+  "id": "auto-mode",
+  "name": "Auto Mode",
+  "description": "Classified permission approvals with deterministic safeguards and single-use command preapproval",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.22.3"
+  }
+}
