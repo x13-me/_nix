@@ -4,6 +4,15 @@
 # triage steps then run). All flake inputs are public; no git auth needed.
 set -uo pipefail
 
+repo="$(pwd -P)"
+
+: "${SYSTEM:?SYSTEM is required}"
+: "${TARGETS_JSON:?TARGETS_JSON is required}"
+if ! jq -e . >/dev/null 2>&1 <<<"$TARGETS_JSON"; then
+  echo "::error::TARGETS_JSON is not valid JSON" >&2
+  exit 1
+fi
+
 failed_build=()
 
 build_one() {
@@ -28,7 +37,7 @@ build_module() {
   expr_file="$(mktemp /tmp/build-module-XXXXXX.nix)"
   cat > "$expr_file" <<EOF
 let
-  flake = builtins.getFlake "path:${PWD}";
+  flake = builtins.getFlake "path:${repo}";
   # module smoke-build: any nixpkgs lib works, prefer the pinned stable input
   lib = (flake.inputs."nixpkgs-26_11" or flake.inputs.nixpkgs-unstable).lib;
 in
@@ -90,6 +99,8 @@ done < <(printf '%s' "$TARGETS_JSON" | jq -r '
 
 if [[ ${#failed_build[@]} -gt 0 ]]; then
   echo "::error::Build failed for: ${failed_build[*]}"
-  echo "failed=${failed_build[*]}" >> "$GITHUB_OUTPUT"
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    echo "failed=${failed_build[*]}" >> "$GITHUB_OUTPUT"
+  fi
   exit 1
 fi

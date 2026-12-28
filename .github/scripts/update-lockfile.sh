@@ -17,8 +17,12 @@ done
 nix flake update --accept-flake-config || echo "FAILED TO UPDATE AT LEAST ONE INPUT"
 git diff --stat -- flake.lock pkgs || true
 
-if git diff --quiet -- flake.lock pkgs; then
-  echo "changed=false" >> "$GITHUB_OUTPUT"
+if git status --porcelain -- flake.lock pkgs | grep -q .; then
+  changed=true
 else
-  echo "changed=true" >> "$GITHUB_OUTPUT"
+  changed=false
+fi
+echo "changed=${changed}"
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "changed=${changed}" >> "$GITHUB_OUTPUT"
 fi

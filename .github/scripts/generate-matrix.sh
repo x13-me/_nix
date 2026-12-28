@@ -46,7 +46,6 @@ mods=$(nix eval --json \
   '.#nixosModules' \
   --apply 'builtins.attrNames' \
   | jq -c '.')
-echo "nixosModules: $mods"
 
 for system in "${SYSTEMS[@]}"; do
   runner="$(runner_for_system "$system")"
@@ -81,9 +80,11 @@ matrix=$(printf '%s\n' "${entries[@]}" | jq -sc '{include: .}')
 echo "$matrix"
 
 count=$(printf '%s' "$matrix" | jq '.include | length')
-echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
-if [[ "$count" -gt 0 ]]; then
-  echo "has_targets=true" >> "$GITHUB_OUTPUT"
-else
-  echo "has_targets=false" >> "$GITHUB_OUTPUT"
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+  if [[ "$count" -gt 0 ]]; then
+    echo "has_targets=true" >> "$GITHUB_OUTPUT"
+  else
+    echo "has_targets=false" >> "$GITHUB_OUTPUT"
+  fi
 fi
