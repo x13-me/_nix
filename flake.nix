@@ -36,7 +36,7 @@
       url = "github:nix-community/home-manager/release-26.11";
     };
     nh = {
-      url = "github:nix-community/nh?ref=v4.5.0";
+      url = "github:nix-community/nh";
     };
     nix-post-build-hook-queue = {
       url = "github:newam/nix-post-build-hook-queue";
