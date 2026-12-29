@@ -57,10 +57,36 @@ in
       # New Paseo homes default the relay to off; iOS pairs through it.
       daemon.relay.enabled = true;
 
+      pluginsEnabled = true;
+      plugins.auto-mode = {
+        source = "directory";
+        path = "${pkgs.auto-mode}";
+        enabled = true;
+      };
+
       version = 1;
     };
 
     user = lib.mkDefault "user";
+  };
+
+  environment.etc."decide/routes.json" = lib.mkIf cfg.enable {
+    text = builtins.readFile ./decide-routes.json;
+  };
+
+  # Seed the Auto Mode plugin settings document. A v2 document written by the
+  # settings screen is preserved; missing, legacy v1, or non-v2 documents are
+  # replaced with the Nix seed.
+  system.activationScripts.autoModeSettings = lib.mkIf cfg.enable {
+    deps = [ "users" ];
+    text = ''
+      ${pkgs.coreutils}/bin/install -d -m 0700 -o ${cfg.user} -g ${cfg.group} /home/${cfg.user}/.config/decide
+      ${pkgs.coreutils}/bin/install -d -m 0700 -o ${cfg.user} -g ${cfg.group} ${cfg.dataDir}/plugin-settings/auto-mode
+      if [ ! -e ${cfg.dataDir}/plugin-settings/auto-mode/auto-mode.json ] \
+        || ! ${pkgs.grep}/bin/grep -Eq '"version"[[:space:]]*:[[:space:]]*2' ${cfg.dataDir}/plugin-settings/auto-mode/auto-mode.json; then
+        ${pkgs.coreutils}/bin/install -m 0600 -o ${cfg.user} -g ${cfg.group} ${./auto-mode-settings.json} ${cfg.dataDir}/plugin-settings/auto-mode/auto-mode.json
+      fi
+    '';
   };
 
   # The upstream module merges its `environment` option into the unit env

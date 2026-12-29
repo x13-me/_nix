@@ -22,7 +22,7 @@ Background agents default to `off` unless their own metadata explicitly selects 
 
 ## Settings and per-agent controls
 
-The host settings screen configures the mode, bridge, provider, context, thresholds, timeouts, challenge limits, expiry times, and rule patterns. Default thresholds are 0.90 for allow, 0.95 for deny, and 0.70 for challenge, with a 0.20 minimum margin when option probabilities are present. The default provider timeout is 12 seconds. Preapprovals default to 300 seconds and challenges to 900 seconds. The shared budget for direct provider attempts and issued challenge rounds defaults to two per fingerprint per challenge-TTL window.
+The host settings screen shows the active provider, transport, and model read-only, and edits only the score thresholds: allow, deny, challenge, and minimum margin. The rest of the settings document — mode, bridge, provider configuration, context, timeout, challenge limits, expiry times, and rule patterns — is seeded externally (for example by Nix) or edited in the stored settings document. Provider credentials and translator configuration for the stdio transport live with the decision binary, not in the Paseo settings UI. Default thresholds are 0.90 for allow, 0.95 for deny, and 0.70 for challenge, with a 0.20 minimum margin when option probabilities are present. The default provider timeout is 12 seconds. Preapprovals default to 300 seconds and challenges to 900 seconds. The shared budget for direct provider attempts and issued challenge rounds defaults to two per fingerprint per challenge-TTL window.
 
 Per-agent metadata supports these keys:
 

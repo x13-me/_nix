@@ -25,7 +25,10 @@ in
   ];
 
   environment.systemPackages =
-    lib.optionals config.services.paseo.enable [ pkgs.paseo-tui ]
+    lib.optionals config.services.paseo.enable [
+      pkgs.paseo-tui
+      pkgs.decide
+    ]
     ++ lib.optionals installDesktop [ desktopPackage ];
 
   services.paseo.enable = lib.mkDefault true;

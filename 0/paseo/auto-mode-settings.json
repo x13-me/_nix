@@ -1,0 +1,65 @@
+{
+  "version": 2,
+  "values": {
+    "mode": "observe",
+    "bridge": "auto",
+    "activeProvider": "sensenova",
+    "providers": {
+      "sensenova": {
+        "transport": "stdio",
+        "command": "/run/current-system/sw/bin/decide",
+        "configPath": "/etc/decide/routes.json",
+        "route": "sensenova",
+        "model": "sensenova-decision"
+      },
+      "parallel": {
+        "transport": "http",
+        "baseUrl": "https://api.parallel.ai/v1",
+        "endpointPath": "/decisions",
+        "model": "",
+        "credentialEnv": "PARALLEL_API_KEY",
+        "credentialFile": "",
+        "authHeader": "x-api-key",
+        "jsonMode": true
+      },
+      "decisionApi": {
+        "transport": "http",
+        "baseUrl": "http://127.0.0.1:18777/v1",
+        "endpointPath": "/decisions",
+        "model": "SenseNova-Decision",
+        "credentialEnv": "",
+        "credentialFile": "",
+        "authHeader": "none",
+        "jsonMode": true
+      },
+      "openaiChat": {
+        "transport": "http",
+        "baseUrl": "https://api.openai.com/v1",
+        "endpointPath": "/chat/completions",
+        "model": "",
+        "credentialEnv": "OPENAI_API_KEY",
+        "credentialFile": "",
+        "authHeader": "bearer",
+        "jsonMode": true
+      }
+    },
+    "context": "",
+    "includeAgent": true,
+    "includeTranscript": false,
+    "transcriptEntries": 20,
+    "maxContextChars": 20000,
+    "allowThreshold": 0.9,
+    "denyThreshold": 0.95,
+    "challengeThreshold": 0.7,
+    "minMargin": 0.2,
+    "timeoutMs": 12000,
+    "maxChallenges": 2,
+    "preapprovalTtlSeconds": 300,
+    "challengeTtlSeconds": 900,
+    "hardDenyPatterns": "\\brm\\s+(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)(?:\\s|$)\n\\bgit\\s+push\\b[^;\\n]*--force\\b\n\\bgit\\s+reset\\s+--hard\\b\n\\bsudo\\b\n\\bdd\\s+[^;\\n]*\\bof=/dev/\n\\b(?:mkfs|fdisk|parted)\\b\n\\b(?:shutdown|poweroff|reboot)\\b\n\\b(?:curl|wget)\\b[^;\\n]*\\|\\s*(?:sh|bash|zsh|python(?:3)?)\\b\n\\bchmod\\s+(?:-[a-z]*r[a-z]*\\s+)?777\\b",
+    "askPatterns": "",
+    "allowPatterns": "",
+    "denyInterrupt": false,
+    "appendAuditTimeline": true
+  }
+}

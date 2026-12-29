@@ -1,5 +1,7 @@
 # `decide` rename and vendored plugin validation
 
+Note: the settings screen was later reduced to read-only provider information plus score thresholds, Paseo Nix wiring and settings seeding were added, and the auto-mode package was rebuilt as `/nix/store/zwmv2w7a1rg83zfxambrky8k9w4grml1-auto-mode-0.0.0`. See `paseo-integration-validation.md`.
+
 Date: 2026-12-28 (UTC)
 Host: soysauce (x86_64-linux)
 Paseo: 0.22.3
