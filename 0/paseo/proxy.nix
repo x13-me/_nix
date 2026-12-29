@@ -38,7 +38,7 @@ in
           };
           hostname = lib.mkOption {
             type = lib.types.str;
-            default = "paseo.${config.networking.fqdn}";
+            default = "paseo.${config.networking.fqdnOrHostName}";
             description = "Public hostname the proxy activates on. Used both as the nginx vhost name and as the entry allowlisted in the daemon's Host check, so proxied WebSocket clients pass DNS-rebinding protection.";
           };
         };
@@ -51,6 +51,26 @@ in
       firewall = {
         allowedTCPPorts = [ 443 ];
       };
+    };
+
+    # The TLS proxy enables ACME by default, so supply the ACME prerequisites
+    # for standalone/smoke evaluations. Only fall back to HTTP-01 webroot when
+    # the host has not configured a solver in security.acme.defaults (e.g. a
+    # DNS-01 provider with an environment file).
+    security.acme = {
+      acceptTerms = lib.mkDefault true;
+      defaults.webroot = lib.mkIf (builtins.all
+        (
+          name:
+          !(builtins.hasAttr name config.security.acme.defaults)
+          || config.security.acme.defaults.${name} == null
+        )
+        [
+          "dnsProvider"
+          "listenHTTP"
+          "s3Bucket"
+        ]
+      ) (lib.mkDefault "/var/lib/acme/acme-challenge");
     };
 
     services = {
