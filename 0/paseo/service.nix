@@ -83,7 +83,7 @@ in
       ${pkgs.coreutils}/bin/install -d -m 0700 -o ${cfg.user} -g ${cfg.group} /home/${cfg.user}/.config/decide
       ${pkgs.coreutils}/bin/install -d -m 0700 -o ${cfg.user} -g ${cfg.group} ${cfg.dataDir}/plugin-settings/auto-mode
       if [ ! -e ${cfg.dataDir}/plugin-settings/auto-mode/auto-mode.json ] \
-        || ! ${pkgs.grep}/bin/grep -Eq '"version"[[:space:]]*:[[:space:]]*2' ${cfg.dataDir}/plugin-settings/auto-mode/auto-mode.json; then
+        || ! ${pkgs.gnugrep}/bin/grep -Eq '"version"[[:space:]]*:[[:space:]]*2' ${cfg.dataDir}/plugin-settings/auto-mode/auto-mode.json; then
         ${pkgs.coreutils}/bin/install -m 0600 -o ${cfg.user} -g ${cfg.group} ${./auto-mode-settings.json} ${cfg.dataDir}/plugin-settings/auto-mode/auto-mode.json
       fi
     '';
