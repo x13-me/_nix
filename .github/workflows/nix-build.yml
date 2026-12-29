@@ -128,6 +128,18 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@v6
 
+      - name: Add swap
+        run: |
+          sudo dd if=/dev/zero of=/swap bs=1M count=16384 oflag=direct
+          sudo chmod 600 /swap
+          sudo mkswap /swap
+          sudo swapon /swap
+          if swapon --show=NAME --noheadings | grep -qx /swapfile; then
+            sudo swapoff /swapfile
+          fi
+          sudo rm -f /swapfile
+          free -h
+
       - uses: x13-me/nothing-but-nix@fix/authenticated-rmz-download
 
       # Build and test against the exact updated lockfile; it gets pushed by
@@ -155,14 +167,6 @@ jobs:
         uses: DeterminateSystems/magic-nix-cache-action@main
         with:
           use-flakehub: false
-
-      - name: Add swap
-        run: |
-          sudo fallocate -l 16G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
-          free -h
 
       # Adds x13.cachix.org as a substituter and, because authToken is set,
       # installs a post-build-hook that pushes every built output to the cache.
