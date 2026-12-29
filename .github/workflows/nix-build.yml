@@ -156,6 +156,14 @@ jobs:
         with:
           use-flakehub: false
 
+      - name: Add swap
+        run: |
+          sudo fallocate -l 16G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
+
       # Adds x13.cachix.org as a substituter and, because authToken is set,
       # installs a post-build-hook that pushes every built output to the cache.
       - name: Setup cachix
