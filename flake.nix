@@ -50,6 +50,9 @@
       inputs.nixpkgs.follows = "nixpkgs-26_11";
       url = "https://git.madhouse-project.org/iocaine/nixocaine/archive/stable.tar.gz";
     };
+    nib = {
+      url = "github:manic-systems/nib";
+    };
     nixos-hardware = {
       url = "github:NixOS/nixos-hardware/master";
     };
