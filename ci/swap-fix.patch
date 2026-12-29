@@ -1,0 +1,38 @@
+--- a/.github/workflows/nix-build.yml
++++ b/.github/workflows/nix-build.yml
+@@ -158,11 +158,31 @@
+ 
+       - name: Add swap
+         run: |
+-          sudo fallocate -l 16G /swapfile
+-          sudo chmod 600 /swapfile
+-          sudo mkswap /swapfile
+-          sudo swapon /swapfile
++          # GitHub-hosted runners already have an active 3 GiB /swapfile,
++          # so fallocate on it fails immediately with "Text file busy".
++          # There is also far less than 16 GiB free on / (~9 GiB once the
++          # existing swapfile is removed); /nix lives on its own volume.
++          # Replace the existing swapfile with the largest one that leaves
++          # 2 GiB of headroom on /, capped at 16 GiB.
++          sudo swapoff /swapfile || true
++          sudo rm -f /swapfile
++          free_kb=$(df -Pk / | awk 'NR==2 { print $4 }')
++          headroom_kb=$((2 * 1024 * 1024))
++          cap_kb=$((16 * 1024 * 1024))
++          swap_kb=$(( free_kb - headroom_kb ))
++          if (( swap_kb > cap_kb )); then
++            swap_kb=$cap_kb
++          fi
++          if (( swap_kb >= 3 * 1024 * 1024 )); then
++            sudo fallocate -l "${swap_kb}K" /swapfile
++            sudo chmod 600 /swapfile
++            sudo mkswap /swapfile
++            sudo swapon /swapfile
++          else
++            echo "::warning::Not enough free disk for swap; continuing with default memory"
++          fi
+           free -h
++          df -h /
+ 
+       # Adds x13.cachix.org as a substituter and, because authToken is set,
+       # installs a post-build-hook that pushes every built output to the cache.
