@@ -20,6 +20,11 @@
     "nixpkgs-unstable" = {
       url = "github:NixOS/nixpkgs/nixos-unstable";
     };
+    # Pinned master commit (PR #607168 merge): carries the platformio
+    # marshmallow override fix not yet in nixos-unstable.
+    nixpkgs-versioned = {
+      url = "github:NixOS/nixpkgs/68491f2a04fb7a8bd48dd1ce1dca95b262d56685";
+    };
     arbel-ssh-askpass = {
       inputs.nixpkgs.follows = "nixpkgs-unstable";
       url = "git+https://forgejo.spacetime.technology/arbel/ssh-askpass";

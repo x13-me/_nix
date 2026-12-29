@@ -21,5 +21,10 @@
       overlayName = "unstable";
       registryName = "nixpkgs-unstable";
     })
+    (import ./release-module.nix {
+      flake = _inputs.nixpkgs-versioned;
+      overlayName = "versioned";
+      registryName = "nixpkgs-versioned";
+    })
   ];
 }
