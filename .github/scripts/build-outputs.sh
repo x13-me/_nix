@@ -39,23 +39,13 @@ build_module() {
 let
   flake = builtins.getFlake "path:${repo}";
   # module smoke-build: any nixpkgs lib works, prefer the pinned stable input
-  lib = (flake.inputs."nixpkgs-26_11" or flake.inputs.nixpkgs-unstable).lib;
+  nixpkgs = flake.inputs."nixpkgs-26_11" or flake.inputs.nixpkgs-unstable;
 in
-(lib.nixosSystem {
-  modules = [
-    flake.nixosModules."${mod}"
-    {
-      system.stateVersion = "26.05";
-      fileSystems."/".device = "/dev/null";
-      fileSystems."/".fsType = "ext4";
-      boot.loader.grub.devices = [ "/dev/null" ];
-      users.users.user.isNormalUser = true;
-      users.users.user.group = "user";
-      users.groups.user = {};
-      nixpkgs.hostPlatform = "${SYSTEM}";
-    }
-  ];
-}).config.system.build.toplevel
+import "${repo}/0/module-toplevel.nix" {
+  inherit nixpkgs;
+  system = "${SYSTEM}";
+  module = flake.nixosModules."${mod}";
+}
 EOF
   nix build \
     --impure \

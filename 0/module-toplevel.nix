@@ -1,11 +1,17 @@
 # Evaluate a single nixosModule in a minimal NixOS system and return the
 # toplevel derivation. Used for smoke-building modules in packages.default.
-# Mirrors the inline config in .github/scripts/build-outputs.sh.
+# Shared with .github/scripts/build-outputs.sh for module smoke builds.
 #
 # The minimal config provides just enough to evaluate: a root filesystem,
-# a bootloader, and a normal user. Modules that are opt-in (lib.mkIf
-# cfg.enable) evaluate to empty configs and produce a minimal toplevel.
-{ module, system, nixpkgs }:
+# a bootloader, a normal user, and dummy host networking/ACME settings for
+# modules whose nginx proxies derive their vhost from networking.fqdn and
+# enable ACME. Modules that are opt-in (lib.mkIf cfg.enable) evaluate to
+# empty configs and produce a minimal toplevel.
+{
+  module,
+  system,
+  nixpkgs,
+}:
 (nixpkgs.lib.nixosSystem {
   inherit system;
   modules = [
@@ -19,6 +25,9 @@
       users.users.user.group = "user";
       users.groups.user = { };
       nixpkgs.hostPlatform = system;
+      networking.fqdn = "nixos.example.com";
+      security.acme.acceptTerms = true;
+      security.acme.defaults.webroot = "/var/lib/acme/acme-challenge";
     }
   ];
 }).config.system.build.toplevel
