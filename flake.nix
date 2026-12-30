@@ -129,7 +129,7 @@
       # `inputs` is lexically in scope.
       flakeImports =
         modName:
-        if builtins.pathExists (./0/${modName}/flake-imports.nix) then
+        if builtins.pathExists ./0/${modName}/flake-imports.nix then
           import ./0/${modName}/flake-imports.nix inputs
         else
           [ ];
@@ -165,7 +165,7 @@
           acc
           // (import file {
             inherit pkgs system;
-            lib = pkgs.lib;
+            inherit (pkgs) lib;
           })
         ) { } pkgsFiles;
 
@@ -217,7 +217,7 @@
             (nixpkgs.lib.mapAttrsToList (name: path: { inherit name path; }) all)
             ++ (nixpkgs.lib.mapAttrsToList (name: path: {
               name = "module-${name}";
-              path = path;
+              inherit path;
             }) moduleToplevels)
           );
         }

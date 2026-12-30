@@ -15,7 +15,7 @@ let
   vibePackage = pkgs.mistral-vibe;
   # Grok-impersonating adapter that puts Vibe behind the upstream grok driver.
   adapterPackage = pkgs.backplane-grok-adapter;
-  home = config.users.users.user.home;
+  inherit (config.users.users.user) home;
 in
 {
   imports = [

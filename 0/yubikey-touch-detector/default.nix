@@ -6,7 +6,7 @@
   ...
 }:
 let
-  enable = (config.x.isGraphical && config.x.isPhysical);
+  enable = config.x.isGraphical && config.x.isPhysical;
   # 26.05 pins 1.13.0, which lacks YUBIKEY_TOUCH_DETECTOR_NOTIFY_TITLE/BODY (added in 1.14)
   ytd =
     let
@@ -31,7 +31,7 @@ in
 
   programs = {
     yubikey-touch-detector = {
-      enable = enable;
+      inherit enable;
     };
   };
 

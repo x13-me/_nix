@@ -9,11 +9,11 @@ let
 
   bend = pkgs.stdenv.mkDerivation {
     pname = "bend";
-    version = data.bend.version;
+    inherit (data.bend) version;
 
     src = pkgs.fetchurl {
       url = "https://github.com/bendlang/bend/releases/download/v${data.bend.version}/bend-${data.bend.version}-${archive.target}.tar.gz";
-      hash = archive.hash;
+      inherit (archive) hash;
     };
 
     nativeBuildInputs = [ pkgs.autoPatchelfHook ];
@@ -31,7 +31,7 @@ in
 {
   backplane-grok-adapter = pkgs.stdenv.mkDerivation {
     pname = "backplane-grok-adapter";
-    version = data.version;
+    inherit (data) version;
 
     src = ./src;
 

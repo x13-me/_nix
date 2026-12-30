@@ -8,7 +8,7 @@
 }:
 let
   cfg = config.services.esphome;
-  proxy = cfg.proxy;
+  inherit (cfg) proxy;
   vhost = proxy.hostname;
   allowRules = lib.concatMapStringsSep "\n" (
     cidr: "                allow ${cidr};"

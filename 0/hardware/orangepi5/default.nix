@@ -25,7 +25,7 @@ in
       (
         final: prev:
         let
-          kernelPatches = import ./patches/orangepi5.nix { lib = prev.lib; };
+          kernelPatches = import ./patches/orangepi5.nix { inherit (prev) lib; };
         in
         {
           linuxPackages_orangepi5 = prev.linuxPackagesFor (

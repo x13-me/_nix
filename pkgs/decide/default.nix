@@ -25,11 +25,11 @@ let
 
   bend = pkgs.stdenv.mkDerivation {
     pname = "bend";
-    version = data.bend.version;
+    inherit (data.bend) version;
 
     src = pkgs.fetchurl {
       url = "https://github.com/bendlang/bend/releases/download/v${data.bend.version}/bend-${data.bend.version}-${archive.target}.tar.gz";
-      hash = archive.hash;
+      inherit (archive) hash;
     };
 
     nativeBuildInputs = [
@@ -53,7 +53,7 @@ let
   # aws-lc-rs provider, whose aws-lc builds with cmake.
   rust = pkgs.rustPlatform.buildRustPackage {
     pname = "decide-rust";
-    version = data.version;
+    inherit (data) version;
 
     src = builtins.filterSource sourceFilter ./src/rust;
     cargoHash = "sha256-fZ7aMktbVM4CRGXDUCGXnar/v7+9NU7onBLBimK2qMs=";
@@ -78,7 +78,7 @@ in
 {
   decide = pkgs.stdenv.mkDerivation {
     pname = "decide";
-    version = data.version;
+    inherit (data) version;
 
     src = builtins.filterSource sourceFilter ./.;
 

@@ -12,7 +12,7 @@ let
     cidr: "              allow ${cidr};"
   ) proxy.allowedClients;
   cfg = config.services.paseo;
-  proxy = cfg.proxy;
+  inherit (cfg) proxy;
   vhost = proxy.hostname;
 in
 {

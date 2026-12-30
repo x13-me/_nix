@@ -8,7 +8,7 @@
 }:
 let
   data = import ./versions.nix;
-  version = data.version;
+  inherit (data) version;
   hashes = data.systems.${system};
   baseUrl = "https://github.com/imputnet/helium-linux/releases/download/${version}";
   arch =
