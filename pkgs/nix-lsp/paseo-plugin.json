@@ -1,0 +1,9 @@
+{
+  "id": "nix-lsp",
+  "name": "Nix LSP",
+  "description": "Injects nib and nixd as MCP language servers into every Paseo agent that accepts MCP servers",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.23.0"
+  }
+}
