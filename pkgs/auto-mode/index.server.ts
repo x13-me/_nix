@@ -6,15 +6,15 @@ import type {
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import {
   clearPreapprovalsRpc,
+  decideRoutesRpc,
   listDecisionsRpc,
   statusRpc,
-  testProviderRpc,
+  testDecideRpc,
 } from "./shared/contracts";
 import {
   autoModeSettings,
   autoModeSettingsSchema,
   DEFAULT_SETTINGS,
-  providerConfigFor,
   type AutoModeSettings,
 } from "./shared/settings";
 import { PreapprovalBridge } from "./server/bridge";
@@ -27,7 +27,11 @@ import {
   PREAPPROVAL_TOOL_DESCRIPTION,
   preapprovalInputSchema,
 } from "./server/preapproval";
-import { classifyWithProvider, terminateStdioChildren } from "./server/providers";
+import {
+  classifyWithDecide,
+  listDecideRoutes,
+  terminateStdioChildren,
+} from "./server/decide";
 
 function errorText(error: unknown): string {
   return truncate(
@@ -173,20 +177,48 @@ export default function contribute(server: PluginServerContext) {
     return { cleared: engine.clearPreapprovals(agentId) };
   });
 
-  server.handle(testProviderRpc, async (_input, { paseo }) => {
+  server.handle(decideRoutesRpc, async (_input, { paseo }) => {
+    bridge.setPaseo(paseo);
+    try {
+      const state = await settingsHandle.read();
+      applySettings(state);
+      if (state.status !== "ready") {
+        return {
+          ok: false,
+          defaultRoute: null,
+          routes: [],
+          error: state.status === "invalid" ? state.error : "Settings could not be read.",
+        };
+      }
+      const listing = await listDecideRoutes(currentSettings);
+      return {
+        ok: true,
+        defaultRoute: listing.defaultRoute,
+        routes: listing.routes,
+        error: null,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        defaultRoute: null,
+        routes: [],
+        error: errorText(error),
+      };
+    }
+  });
+
+  server.handle(testDecideRpc, async (_input, { paseo }) => {
     bridge.setPaseo(paseo);
     const started = Date.now();
     try {
       const state = await settingsHandle.read();
       applySettings(state);
       const settings = currentSettings;
-      const config = providerConfigFor(settings);
       if (state.status !== "ready") {
         return {
           ok: false,
           message: "Settings are not valid.",
-          provider: settings.activeProvider,
-          model: config.model,
+          model: "",
           route: null,
           upstream: null,
           latencyMs: Date.now() - started,
@@ -195,15 +227,14 @@ export default function contribute(server: PluginServerContext) {
           justification: state.status === "invalid" ? state.error : "Settings could not be read.",
         };
       }
-      const result = await classifyWithProvider(settings, {
-        state: { test: true, request: "Synthetic Auto Mode provider connectivity test." },
+      const result = await classifyWithDecide(settings, {
+        state: { test: true, request: "Synthetic Auto Mode decide connectivity test." },
         instructions: "Evaluate only this synthetic connectivity test. Return one cautious decision; no real permission request is being approved.",
         timeoutMs: settings.timeoutMs,
       });
       return {
         ok: !result.refusal,
-        message: result.refusal ? "Provider refused the test." : "Provider returned a valid decision.",
-        provider: result.provider,
+        message: result.refusal ? "Decide refused the test." : "Decide returned a valid decision.",
         model: result.model,
         route: result.route ?? null,
         upstream: result.upstream ?? null,
@@ -213,12 +244,10 @@ export default function contribute(server: PluginServerContext) {
         justification: truncate(redactText(result.justification), 2000),
       };
     } catch (error) {
-      const settings = currentSettings;
       return {
         ok: false,
-        message: "Provider test failed.",
-        provider: settings.activeProvider,
-        model: providerConfigFor(settings).model,
+        message: "Decide test failed.",
+        model: "",
         route: null,
         upstream: null,
         latencyMs: Date.now() - started,

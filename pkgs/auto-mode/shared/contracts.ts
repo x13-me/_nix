@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { modeSchema, providerSchema } from "./settings";
+import { modeSchema } from "./settings";
 
 export const decisionSchema = z.enum(["allow", "challenge", "deny", "ask"]);
 export const outcomeSchema = z.enum(["allowed", "denied", "challenged", "pending", "observed", "error"]);
@@ -16,7 +16,6 @@ export const auditEntrySchema = z.object({
   source: z.string(),
   summary: z.string(),
   justification: z.string(),
-  provider: providerSchema.nullable(),
   model: z.string().nullable(),
   route: z.string().nullable().default(null),
   upstream: z.string().nullable().default(null),
@@ -42,13 +41,12 @@ export const listDecisionsRpc = defineRpc({
   output: z.object({ entries: z.array(auditEntrySchema) }),
 });
 
-export const testProviderRpc = defineRpc({
-  name: "auto-mode.test-provider",
+export const testDecideRpc = defineRpc({
+  name: "auto-mode.test-decide",
   input: z.object({}),
   output: z.object({
     ok: z.boolean(),
     message: z.string(),
-    provider: providerSchema,
     model: z.string(),
     route: z.string().nullable().default(null),
     upstream: z.string().nullable().default(null),
@@ -56,6 +54,21 @@ export const testProviderRpc = defineRpc({
     decision: decisionSchema.nullable(),
     confidence: z.number().nullable(),
     justification: z.string(),
+  }),
+});
+
+export const decideRoutesRpc = defineRpc({
+  name: "auto-mode.decide-routes",
+  input: z.object({}),
+  output: z.object({
+    ok: z.boolean(),
+    defaultRoute: z.string().nullable().default(null),
+    routes: z.array(z.object({
+      name: z.string(),
+      upstream: z.string(),
+      model: z.string(),
+    })),
+    error: z.string().nullable().default(null),
   }),
 });
 

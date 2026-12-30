@@ -1,21 +1,12 @@
 import {
   autoModeSettingsSchema,
-  defaultHttpProviderConfig,
-  isAbsolutePath,
-  providerConfigKeyFor,
   type AutoModeMode,
   type AutoModeSettings,
-  type HttpProviderConfig,
-  type ProviderKind,
-  type ProviderTransport,
+  type DecideConfig,
 } from "../shared/settings";
 import { describeZodIssues } from "./text";
 
-export { providerConfigKeyFor as providerConfigKey };
-
 export type AutoModeBridge = AutoModeSettings["bridge"];
-export type AuthHeader = HttpProviderConfig["authHeader"];
-export type ProviderKey = keyof AutoModeSettings["providers"];
 
 export type NumberFieldKey =
   | "transcriptEntries"
@@ -50,33 +41,10 @@ export const NUMBER_FIELDS: readonly NumberFieldSpec[] = [
   { key: "challengeTtlSeconds", label: "Challenge TTL", min: 60, max: 3600, integer: true },
 ];
 
-/**
- * The editable shape of one provider config. Both transports' fields are always kept, so
- * switching the transport preserves everything she typed on either side.
- */
-export interface ProviderConfigDraft {
-  transport: ProviderTransport;
-  baseUrl: string;
-  endpointPath: string;
-  model: string;
-  credentialEnv: string;
-  credentialFile: string;
-  authHeader: AuthHeader;
-  jsonMode: boolean;
-  command: string;
-  configPath: string;
-  route: string;
-}
-
-/**
- * The editable shape of the settings data. Numbers stay as typed text until save so a
- * half-entered value never silently becomes a wrong number.
- */
 export interface SettingsDraft {
   mode: AutoModeMode;
   bridge: AutoModeBridge;
-  activeProvider: ProviderKind;
-  providers: Record<ProviderKey, ProviderConfigDraft>;
+  decide: DecideConfig;
   context: string;
   includeAgent: boolean;
   includeTranscript: boolean;
@@ -97,49 +65,11 @@ export interface SettingsDraft {
   appendAuditTimeline: boolean;
 }
 
-function providerDraft(provider: ProviderKind, config: AutoModeSettings["providers"][ProviderKey]): ProviderConfigDraft {
-  const http = defaultHttpProviderConfig(provider);
-  if (config.transport === "stdio") {
-    return {
-      transport: "stdio",
-      model: config.model,
-      command: config.command,
-      configPath: config.configPath,
-      route: config.route,
-      baseUrl: http.baseUrl,
-      endpointPath: http.endpointPath,
-      credentialEnv: http.credentialEnv,
-      credentialFile: http.credentialFile,
-      authHeader: http.authHeader,
-      jsonMode: http.jsonMode,
-    };
-  }
-  return {
-    transport: "http",
-    baseUrl: config.baseUrl,
-    endpointPath: config.endpointPath,
-    model: config.model,
-    credentialEnv: config.credentialEnv,
-    credentialFile: config.credentialFile,
-    authHeader: config.authHeader,
-    jsonMode: config.jsonMode,
-    command: "",
-    configPath: "",
-    route: "",
-  };
-}
-
 export function draftFromSettings(values: AutoModeSettings): SettingsDraft {
   return {
     mode: values.mode,
     bridge: values.bridge,
-    activeProvider: values.activeProvider,
-    providers: {
-      sensenova: providerDraft("sensenova", values.providers.sensenova),
-      parallel: providerDraft("parallel", values.providers.parallel),
-      decisionApi: providerDraft("decision-api", values.providers.decisionApi),
-      openaiChat: providerDraft("openai-chat", values.providers.openaiChat),
-    },
+    decide: { ...values.decide },
     context: values.context,
     includeAgent: values.includeAgent,
     includeTranscript: values.includeTranscript,
@@ -185,28 +115,6 @@ function isCompleteNumberRecord(
   return NUMBER_FIELDS.every((field) => typeof record[field.key] === "number");
 }
 
-function providerValues(config: ProviderConfigDraft): AutoModeSettings["providers"][ProviderKey] {
-  if (config.transport === "stdio") {
-    return {
-      transport: "stdio",
-      command: config.command,
-      configPath: config.configPath,
-      route: config.route,
-      model: config.model,
-    };
-  }
-  return {
-    transport: "http",
-    baseUrl: config.baseUrl,
-    endpointPath: config.endpointPath,
-    model: config.model,
-    credentialEnv: config.credentialEnv,
-    credentialFile: config.credentialFile,
-    authHeader: config.authHeader,
-    jsonMode: config.jsonMode,
-  };
-}
-
 export type DraftParseResult =
   | { ok: true; values: AutoModeSettings }
   | { ok: false; errors: Record<string, string> };
@@ -226,29 +134,6 @@ export function parseSettingsDraft(draft: SettingsDraft): DraftParseResult {
       errors[field.key] = parsed.error;
     }
   }
-  const activeProvider = draft.providers[providerConfigKeyFor(draft.activeProvider)];
-  if (activeProvider.transport === "stdio") {
-    const command = activeProvider.command.trim();
-    if (command.length === 0) {
-      errors.providerCommand = "Command: enter the absolute path to the translator executable.";
-    } else if (!isAbsolutePath(command)) {
-      errors.providerCommand = "Command: enter an absolute path; a bare name is never looked up on PATH.";
-    }
-    const configPath = activeProvider.configPath.trim();
-    if (configPath.length > 0 && !isAbsolutePath(configPath)) {
-      errors.providerConfigPath = "Config path: enter an absolute path, or leave it empty when the launcher supplies the config.";
-    }
-    if (activeProvider.route.trim().length === 0) {
-      errors.providerRoute = "Route: enter the translator route.";
-    }
-  } else {
-    if (activeProvider.baseUrl.trim().length === 0) {
-      errors.providerBaseUrl = "Base URL: enter a URL.";
-    }
-    if (activeProvider.endpointPath.trim().length === 0) {
-      errors.providerEndpointPath = "Endpoint path: enter a path.";
-    }
-  }
   if (Object.keys(errors).length > 0) {
     return { ok: false, errors };
   }
@@ -258,13 +143,7 @@ export function parseSettingsDraft(draft: SettingsDraft): DraftParseResult {
   const candidate: AutoModeSettings = {
     mode: draft.mode,
     bridge: draft.bridge,
-    activeProvider: draft.activeProvider,
-    providers: {
-      sensenova: providerValues(draft.providers.sensenova),
-      parallel: providerValues(draft.providers.parallel),
-      decisionApi: providerValues(draft.providers.decisionApi),
-      openaiChat: providerValues(draft.providers.openaiChat),
-    },
+    decide: draft.decide,
     context: draft.context,
     includeAgent: draft.includeAgent,
     includeTranscript: draft.includeTranscript,

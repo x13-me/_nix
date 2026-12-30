@@ -1,47 +1,11 @@
 {
-  "version": 2,
+  "version": 4,
   "values": {
     "mode": "observe",
     "bridge": "auto",
-    "activeProvider": "sensenova",
-    "providers": {
-      "sensenova": {
-        "transport": "stdio",
-        "command": "/run/current-system/sw/bin/decide",
-        "configPath": "/etc/decide/routes.json",
-        "route": "sensenova",
-        "model": "sensenova-decision"
-      },
-      "parallel": {
-        "transport": "http",
-        "baseUrl": "https://api.parallel.ai/v1",
-        "endpointPath": "/decisions",
-        "model": "",
-        "credentialEnv": "PARALLEL_API_KEY",
-        "credentialFile": "",
-        "authHeader": "x-api-key",
-        "jsonMode": true
-      },
-      "decisionApi": {
-        "transport": "http",
-        "baseUrl": "http://127.0.0.1:18777/v1",
-        "endpointPath": "/decisions",
-        "model": "SenseNova-Decision",
-        "credentialEnv": "",
-        "credentialFile": "",
-        "authHeader": "none",
-        "jsonMode": true
-      },
-      "openaiChat": {
-        "transport": "http",
-        "baseUrl": "https://api.openai.com/v1",
-        "endpointPath": "/chat/completions",
-        "model": "",
-        "credentialEnv": "OPENAI_API_KEY",
-        "credentialFile": "",
-        "authHeader": "bearer",
-        "jsonMode": true
-      }
+    "decide": {
+      "command": "/run/current-system/sw/bin/decide",
+      "route": "sensenova"
     },
     "context": "",
     "includeAgent": true,

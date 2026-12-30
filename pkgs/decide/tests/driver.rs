@@ -1,8 +1,8 @@
 // End-to-end policy driver for the decision translator: runs the real
-// binary as child processes against real local mock upstreams and asserts
-// exit codes, stdout and stderr. No sleeps anywhere: mock listeners bind
-// before the child spawns, and every child is waited on for its true exit
-// event.
+// binary as child processes against a real local mock upstream on the
+// built-in `decision-api` loopback route and asserts exit codes, stdout
+// and stderr. No sleeps anywhere: the mock listener binds before any child
+// spawns, and every child is waited on for its true exit event.
 //
 // The policy under test:
 //   decide --json prints the canonical envelope (route, upstream, model,
@@ -10,8 +10,9 @@
 //   decide --bool <confidence> <query> prints no decision JSON and exits:
 //     0 allow whose confidence >= the CLI confidence
 //     1 deny, 2 ask/challenge/refusal or allow below the confidence
-//     3 local (usage, config, route, auth, transport, bad confidence)
+//     3 local (usage, route, auth, transport, bad confidence)
 //     4 upstream (timeout, HTTP error, invalid or confidence-less answer)
+//   routes --json lists the built-in route table.
 //   stdio ignores the confidence flag set entirely (one request in, one
 //   envelope out, exit 0).
 //
@@ -20,128 +21,93 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-static COUNT: AtomicU32 = AtomicU32::new(0);
-
-// ---- scratch files ----
-
-fn scratch(name: &str) -> PathBuf {
-    let n = COUNT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("dt-e2e-{name}-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    dir
-}
-
-fn drop_scratch(dir: &Path) {
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-fn write_key(dir: &Path, name: &str, body: &str, mode: u32) -> String {
-    let path = dir.join(name);
-    std::fs::write(&path, body).expect("write key");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod key");
-    path.to_str().unwrap().to_string()
-}
-
-fn write_config(dir: &Path, body: &str) -> String {
-    let path = dir.join("routes.json");
-    std::fs::write(&path, body).expect("write config");
-    path.to_str().unwrap().to_string()
-}
-
-/// A route stanza for any upstream family: the family, its endpoint path
-/// and the auth mode are the varying parts; the credential file is patched
-/// in by the fixture.
-fn route_json_family(name: &str, upstream: &str, endpoint_path: &str, base_url: &str,
-    auth: &str, model: &str, timeout_ms: u64, req_cap: u64, resp_cap: u64) -> String {
-    format!(
-        "\"{name}\":{{\"upstream\":\"{upstream}\",\"baseUrl\":\"{base_url}\",\"endpointPath\":\"{endpoint_path}\",\"model\":\"{model}\",\"credentialFile\":\"__KEY__\",\"authHeader\":\"{auth}\",\"criteria\":{{\"allow\":\"safe reads\",\"challenge\":\"explained writes\",\"deny\":\"destruction\",\"ask\":\"ambiguity\"}},\"timeoutMs\":{timeout_ms},\"maxRequestBytes\":{req_cap},\"maxResponseBytes\":{resp_cap}}}"
-    )
-}
-
-/// The openai-chat family against the mock's chat/completions endpoint.
-fn route_json(name: &str, base_url: &str, auth: &str, model: &str, timeout_ms: u64,
-    req_cap: u64, resp_cap: u64) -> String {
-    route_json_family(name, "openai-chat", "/chat/completions", base_url, auth, model,
-        timeout_ms, req_cap, resp_cap)
-}
-
-/// Config with `main` pointing at url and defaultRoute set (or not).
-fn config_body(routes: &str, default: Option<&str>) -> String {
-    match default {
-        Some(name) => format!("{{\"defaultRoute\":\"{name}\",\"routes\":{{{routes}}}}}"),
-        None => format!("{{\"routes\":{{{routes}}}}}"),
-    }
-}
-
-// ---- the mock upstream ----
+/// The built-in `decision-api` route points here; the mock owns the port
+/// for the whole driver run so rebinding never races TIME_WAIT.
+const DECISION_API_PORT: u16 = 18777;
 
 enum Script {
     Respond(Vec<u8>),
-    Stall,
+}
+
+struct MockState {
+    script: Vec<Script>,
+    index: usize,
+    requests: Vec<String>,
 }
 
 struct Mock {
-    url: String,
-    requests: Arc<Mutex<Vec<String>>>,
+    state: Arc<Mutex<MockState>>,
 }
 
 impl Mock {
-    fn start(script: Vec<Script>) -> Mock {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
-        let port = listener.local_addr().unwrap().port();
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let recorded = Arc::clone(&requests);
-        std::thread::spawn(move || serve(listener, script, recorded));
-        Mock {
-            url: format!("http://127.0.0.1:{port}"),
-            requests,
-        }
+    fn start() -> Mock {
+        let listener = TcpListener::bind(("127.0.0.1", DECISION_API_PORT)).expect("bind mock");
+        let state = Arc::new(Mutex::new(MockState {
+            script: Vec::new(),
+            index: 0,
+            requests: Vec::new(),
+        }));
+        let recorded = Arc::clone(&state);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = match stream {
+                    Ok(stream) => stream,
+                    Err(_) => continue,
+                };
+                let Some(request) = read_request(&mut stream) else {
+                    continue;
+                };
+                let response = {
+                    let mut state = recorded
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    state.requests.push(request);
+                    let response = match state.script.get(state.index) {
+                        Some(Script::Respond(bytes)) => Some(bytes.clone()),
+                        None => None,
+                    };
+                    state.index += 1;
+                    response
+                };
+                if let Some(bytes) = response {
+                    let _ = stream.write_all(&bytes);
+                    let _ = stream.flush();
+                }
+            }
+        });
+        Mock { state }
+    }
+
+    fn set_script(&self, script: Vec<Script>) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.script = script;
+        state.index = 0;
+        state.requests.clear();
     }
 
     fn request_count(&self) -> usize {
-        self.requests
+        self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .requests
             .len()
     }
 
     fn first_request(&self) -> String {
-        self.requests
+        self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .requests
             .first()
             .cloned()
             .unwrap_or_default()
-    }
-}
-
-fn serve(listener: TcpListener, script: Vec<Script>, recorded: Arc<Mutex<Vec<String>>>) {
-    for (index, stream) in listener.incoming().enumerate() {
-        let mut stream = match stream {
-            Ok(stream) => stream,
-            Err(_) => continue,
-        };
-        let Some(request) = read_request(&mut stream) else {
-            continue;
-        };
-        recorded
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(request);
-        match script.get(index) {
-            Some(Script::Respond(bytes)) => {
-                let _ = stream.write_all(bytes);
-                let _ = stream.flush();
-            }
-            _ => std::thread::park(),
-        }
     }
 }
 
@@ -193,41 +159,20 @@ fn http_response(status: u16, body: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// A chat-completions 200 response whose message content is the given
-/// decision text (embedded as a JSON string).
-fn chat_response(content: &str, model: &str) -> Vec<u8> {
-    let embedded = escape_json_string(content);
-    let body = format!(
-        "{{\"model\":\"{model}\",\"choices\":[{{\"message\":{{\"role\":\"assistant\",\"content\":\"{embedded}\"}}}}]}}"
-    );
-    http_response(200, &body)
-}
-
-/// A native state/questions 200 response whose answers.permission is a
-/// legacy choice+probabilities object: the shape the native families
-/// answer with, and the shape the translator normalizes into the
-/// canonical decision+confidence envelope.
-fn native_legacy_response(choice: &str, probabilities: &str) -> Vec<u8> {
+/// A native decision-api 200 response for the built-in route's model.
+fn native_response(permission: &str) -> Vec<u8> {
     http_response(
         200,
-        &format!("{{\"answers\":{{\"permission\":{{\"choice\":\"{choice}\",\"probabilities\":{probabilities}}}}}}}"),
+        &format!(
+            "{{\"model\":\"SenseNova-Decision\",\"answers\":{{\"permission\":{permission}}}}}"
+        ),
     )
 }
 
-fn escape_json_string(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out
+fn native_legacy(choice: &str, probabilities: &str) -> Vec<u8> {
+    native_response(&format!(
+        "{{\"choice\":\"{choice}\",\"probabilities\":{probabilities}}}"
+    ))
 }
 
 // ---- child process harness ----
@@ -239,7 +184,14 @@ struct Run {
 }
 
 fn run_binary(binary: &str, args: &[&str], stdin_text: Option<&str>) -> Run {
+    run_named("decide", binary, args, stdin_text)
+}
+
+/// Runs the binary with a chosen argv[0], the way a multi-call symlink
+/// (`decide-stdio`, `decide-routes`) selects its applet.
+fn run_named(applet: &str, binary: &str, args: &[&str], stdin_text: Option<&str>) -> Run {
     let mut command = Command::new(binary);
+    command.arg0(applet);
     command.args(args);
     match stdin_text {
         Some(_) => {
@@ -271,7 +223,7 @@ fn run_binary(binary: &str, args: &[&str], stdin_text: Option<&str>) -> Run {
 
 struct Scenario {
     name: &'static str,
-    run: fn(&str) -> Result<(), String>,
+    run: fn(&str, &Mock) -> Result<(), String>,
 }
 
 fn scenarios() -> Vec<Scenario> {
@@ -279,10 +231,14 @@ fn scenarios() -> Vec<Scenario> {
         Scenario { name: "help_top", run: help_top },
         Scenario { name: "help_decide", run: help_decide },
         Scenario { name: "help_stdio", run: help_stdio },
+        Scenario { name: "help_routes", run: help_routes },
         Scenario { name: "no_args_is_a_usage_error", run: no_args_is_a_usage_error },
-        Scenario { name: "missing_config_is_a_usage_error", run: missing_config_is_a_usage_error },
         Scenario { name: "unknown_subcommand", run: unknown_subcommand },
         Scenario { name: "unknown_option", run: unknown_option },
+        Scenario { name: "config_flag_is_gone", run: config_flag_is_gone },
+        Scenario { name: "routes_lists_builtin_routes", run: routes_lists_builtin_routes },
+        Scenario { name: "routes_requires_json", run: routes_requires_json },
+        Scenario { name: "routes_rejects_route", run: routes_rejects_route },
         Scenario { name: "decide_needs_json_or_bool", run: decide_needs_json_or_bool },
         Scenario { name: "decide_needs_query", run: decide_needs_query },
         Scenario { name: "bool_needs_a_value_exit_3", run: bool_needs_a_value_exit_3 },
@@ -304,27 +260,13 @@ fn scenarios() -> Vec<Scenario> {
         Scenario { name: "bool_refusal_exit_2", run: bool_refusal_exit_2 },
         Scenario { name: "bool_missing_provider_confidence_exit_4", run: bool_missing_provider_confidence_exit_4 },
         Scenario { name: "unknown_route_exit_3", run: unknown_route_exit_3 },
-        Scenario { name: "no_default_route_exit_3", run: no_default_route_exit_3 },
-        Scenario { name: "default_route_is_used", run: default_route_is_used },
-        Scenario { name: "explicit_route_beats_default", run: explicit_route_beats_default },
-        Scenario { name: "no_failover_to_other_route", run: no_failover_to_other_route },
-        Scenario { name: "transport_error_exit_3", run: transport_error_exit_3 },
-        Scenario { name: "upstream_timeout_exit_4", run: upstream_timeout_exit_4 },
         Scenario { name: "upstream_http_error_exit_4", run: upstream_http_error_exit_4 },
         Scenario { name: "upstream_invalid_content_exit_4", run: upstream_invalid_content_exit_4 },
-        Scenario { name: "upstream_error_redacts_credential", run: upstream_error_redacts_credential },
         Scenario { name: "decision_and_refusal_exit_4", run: decision_and_refusal_exit_4 },
         Scenario { name: "model_mismatch_exit_4", run: model_mismatch_exit_4 },
         Scenario { name: "response_cap_exit_4", run: response_cap_exit_4 },
         Scenario { name: "request_cap_exit_3", run: request_cap_exit_3 },
-        Scenario { name: "missing_credential_exit_3", run: missing_credential_exit_3 },
-        Scenario { name: "loose_credential_exit_3", run: loose_credential_exit_3 },
-        Scenario { name: "bearer_header_is_sent", run: bearer_header_is_sent },
-        Scenario { name: "x_api_key_header_is_sent", run: x_api_key_header_is_sent },
         Scenario { name: "auth_none_skips_credential_file", run: auth_none_skips_credential_file },
-        Scenario { name: "sensenova_native_round_trip", run: sensenova_native_round_trip },
-        Scenario { name: "parallel_native_round_trip", run: parallel_native_round_trip },
-        Scenario { name: "decision_api_native_round_trip", run: decision_api_native_round_trip },
         Scenario { name: "stdio_allows_exit_0", run: stdio_allows_exit_0 },
         Scenario { name: "stdio_denial_exit_0", run: stdio_denial_exit_0 },
         Scenario { name: "stdio_refusal_exit_0", run: stdio_refusal_exit_0 },
@@ -341,6 +283,7 @@ fn main() {
         eprintln!("usage: policy-driver <decide-binary> [scenario...]");
         std::process::exit(2);
     }
+    let mock = Mock::start();
     let only: Vec<String> = std::env::args().skip(2).collect();
     let mut failed = 0;
     let mut ran = 0;
@@ -348,8 +291,9 @@ fn main() {
         if !only.is_empty() && !only.iter().any(|name| name == scenario.name) {
             continue;
         }
+        mock.set_script(Vec::new());
         ran += 1;
-        match (scenario.run)(&binary) {
+        match (scenario.run)(&binary, &mock) {
             Ok(()) => println!("PASS {}", scenario.name),
             Err(message) => {
                 failed += 1;
@@ -360,48 +304,6 @@ fn main() {
     println!("{} scenarios, {} failed", ran, failed);
     if failed > 0 {
         std::process::exit(1);
-    }
-}
-
-// A scratch dir plus a config whose single route points at a mock; the
-// credential file is dummy and 0600.
-struct Fixture {
-    dir: PathBuf,
-    config: String,
-}
-
-impl Fixture {
-    /// One default `main` route of the openai-chat family pointing at the
-    /// mock's chat/completions endpoint.
-    fn single(name: &str, mock: &Mock, auth: &str, model: &str) -> Fixture {
-        Fixture::family(name, "openai-chat", "/chat/completions", mock, auth, model)
-    }
-
-    /// One default `main` route of the given upstream family, with the
-    /// family's endpoint path, pointing at the mock.
-    fn family(name: &str, upstream: &str, endpoint_path: &str, mock: &Mock,
-        auth: &str, model: &str) -> Fixture {
-        let dir = scratch(name);
-        let key = write_key(&dir, "dummy.key", "dummy-key-0123456789abcdef\n", 0o600);
-        let route = route_json_family("main", upstream, endpoint_path, &mock.url, auth,
-            model, 30_000, 262_144, 262_144)
-            .replace("__KEY__", &key);
-        let config = write_config(&dir, &config_body(&route, Some("main")));
-        Fixture { dir, config }
-    }
-
-    fn with_routes(name: &str, routes: &str, default: Option<&str>) -> Fixture {
-        let dir = scratch(name);
-        let key = write_key(&dir, "dummy.key", "dummy-key-0123456789abcdef\n", 0o600);
-        let routes = routes.replace("__KEY__", &key);
-        let config = write_config(&dir, &config_body(&routes, default));
-        Fixture { dir, config }
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        drop_scratch(&self.dir);
     }
 }
 
@@ -422,18 +324,19 @@ fn want_exit(run: &Run, code: i32) -> Result<(), String> {
 
 // ---- help and usage ----
 
-fn help_top(binary: &str) -> Result<(), String> {
+fn help_top(binary: &str, _mock: &Mock) -> Result<(), String> {
     let run = run_binary(binary, &["--help"], None);
     want_exit(&run, 0)?;
     check(run.stdout.contains("Usage:"), "help must show usage")?;
-    check(run.stdout.contains("decide"), "help must list decide")?;
-    check(run.stdout.contains("stdio"), "help must list stdio")?;
+    check(run.stdout.contains("decide-stdio"), "help must list the stdio companion name")?;
+    check(run.stdout.contains("decide-routes"), "help must list the routes companion name")?;
     check(run.stdout.contains("Examples:"), "help must show examples")?;
+    check(!run.stdout.contains("--config"), "help must not mention --config")?;
     Ok(())
 }
 
-fn help_decide(binary: &str) -> Result<(), String> {
-    let run = run_binary(binary, &["--config", "/tmp/dt-help.json", "decide", "--help"], None);
+fn help_decide(binary: &str, _mock: &Mock) -> Result<(), String> {
+    let run = run_binary(binary, &["--help"], None);
     want_exit(&run, 0)?;
     check(run.stdout.contains("--bool"), "decide help must explain --bool")?;
     check(run.stdout.contains("<confidence>"), "decide help must document the required confidence value")?;
@@ -441,12 +344,12 @@ fn help_decide(binary: &str) -> Result<(), String> {
         run.stdout.contains("0 allow, 1 deny, 2 ask"),
         "decide help must document the exit codes",
     )?;
-    check(run.stdout.contains("decide --config"), "decide help must show examples")?;
+    check(!run.stdout.contains("--config"), "decide help must not mention --config")?;
     Ok(())
 }
 
-fn help_stdio(binary: &str) -> Result<(), String> {
-    let run = run_binary(binary, &["--config", "/tmp/dt-help.json", "stdio", "--help"], None);
+fn help_stdio(binary: &str, _mock: &Mock) -> Result<(), String> {
+    let run = run_named("decide-stdio", binary, &["--help"], None);
     want_exit(&run, 0)?;
     check(run.stdout.contains("\"state\""), "stdio help must document the request shape")?;
     check(run.stdout.contains("8 MiB"), "stdio help must document the cap")?;
@@ -454,45 +357,88 @@ fn help_stdio(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn no_args_is_a_usage_error(binary: &str) -> Result<(), String> {
+fn help_routes(binary: &str, _mock: &Mock) -> Result<(), String> {
+    let run = run_named("decide-routes", binary, &["--help"], None);
+    want_exit(&run, 0)?;
+    check(run.stdout.contains("defaultRoute"), "routes help must document the output")?;
+    Ok(())
+}
+
+fn no_args_is_a_usage_error(binary: &str, _mock: &Mock) -> Result<(), String> {
     let run = run_binary(binary, &[], None);
     want_exit(&run, 3)?;
     check(run.stdout.is_empty(), "usage errors print nothing on stdout")?;
-    check(run.stderr.contains("--config"), "the error must be actionable")?;
+    check(run.stderr.contains("--json"), "the error must be actionable")?;
     check(run.stderr.contains("--help"), "the error must point at --help")?;
     Ok(())
 }
 
-fn missing_config_is_a_usage_error(binary: &str) -> Result<(), String> {
-    let run = run_binary(binary, &["decide", "--json", "q"], None);
+fn unknown_subcommand(binary: &str, _mock: &Mock) -> Result<(), String> {
+    let run = run_named("decide-stdio", binary, &["bogus"], None);
     want_exit(&run, 3)?;
-    check(run.stderr.contains("--config"), "must demand --config")?;
+    check(run.stderr.contains("decide-stdio takes no <query>"), "must reject positional arguments")?;
     Ok(())
 }
 
-fn unknown_subcommand(binary: &str) -> Result<(), String> {
-    let run = run_binary(binary, &["--config", "/tmp/dt-help.json", "bogus"], None);
-    want_exit(&run, 3)?;
-    check(run.stderr.contains("unknown subcommand"), "must name the bad token")?;
-    Ok(())
-}
-
-fn unknown_option(binary: &str) -> Result<(), String> {
-    let run = run_binary(binary, &["--config", "/tmp/dt-help.json", "decide", "--json", "--wat"], None);
+fn unknown_option(binary: &str, _mock: &Mock) -> Result<(), String> {
+    let run = run_binary(binary, &["--json", "--wat"], None);
     want_exit(&run, 3)?;
     check(run.stderr.contains("unknown option"), "must name the bad flag")?;
     Ok(())
 }
 
-fn decide_needs_json_or_bool(binary: &str) -> Result<(), String> {
-    let run = run_binary(binary, &["--config", "/tmp/dt-help.json", "decide", "q"], None);
+fn config_flag_is_gone(binary: &str, _mock: &Mock) -> Result<(), String> {
+    let run = run_binary(binary, &["--config", "/etc/decide/routes.json", "--json", "q"], None);
+    want_exit(&run, 3)?;
+    check(run.stderr.contains("unknown option"), "routes must be hard-coded, not configured")?;
+    Ok(())
+}
+
+fn routes_lists_builtin_routes(binary: &str, _mock: &Mock) -> Result<(), String> {
+    let run = run_named("decide-routes", binary, &["--json"], None);
+    want_exit(&run, 0)?;
+    check(run.stdout.contains("\"defaultRoute\":\"sensenova\""), "default route must be sensenova")?;
+    for route in [
+        "sensenova",
+        "parallel",
+        "subq",
+        "decision-api",
+        "openai-chat",
+        "nvidia-pplx-decider",
+        "nvidia-nemotron-decision",
+        "nvidia-nemotron-super",
+    ] {
+        check(run.stdout.contains(&format!("\"name\":\"{route}\"")), &format!("routes must list {route}"))?;
+    }
+    check(run.stdout.contains("perplexity-ai/pplx-decider-v1.3"), "routes must list the pplx model")?;
+    check(run.stdout.contains("nvidia/nemotron-3.5-decision-8b"), "routes must list the nemotron decision model")?;
+    check(run.stdout.contains("nvidia/nemotron-3.5-super-vl-120b-a12b"), "routes must list the nemotron chat model")?;
+    Ok(())
+}
+
+fn routes_requires_json(binary: &str, _mock: &Mock) -> Result<(), String> {
+    let run = run_named("decide-routes", binary, &[], None);
+    want_exit(&run, 3)?;
+    check(run.stderr.contains("--json"), "routes must demand --json")?;
+    Ok(())
+}
+
+fn routes_rejects_route(binary: &str, _mock: &Mock) -> Result<(), String> {
+    let run = run_named("decide-routes", binary, &["--json", "--route", "subq"], None);
+    want_exit(&run, 3)?;
+    check(run.stderr.contains("--route"), "routes must reject --route")?;
+    Ok(())
+}
+
+fn decide_needs_json_or_bool(binary: &str, _mock: &Mock) -> Result<(), String> {
+    let run = run_binary(binary, &["q"], None);
     want_exit(&run, 3)?;
     check(run.stderr.contains("--json"), "must demand --json or --bool")?;
     Ok(())
 }
 
-fn decide_needs_query(binary: &str) -> Result<(), String> {
-    let run = run_binary(binary, &["--config", "/tmp/dt-help.json", "decide", "--bool", "0.9"], None);
+fn decide_needs_query(binary: &str, _mock: &Mock) -> Result<(), String> {
+    let run = run_binary(binary, &["--bool", "0.9"], None);
     want_exit(&run, 3)?;
     check(run.stderr.contains("<query>"), "must demand the query")?;
     Ok(())
@@ -500,13 +446,10 @@ fn decide_needs_query(binary: &str) -> Result<(), String> {
 
 // ---- the --bool confidence value itself (usage exit 3 territory) ----
 
-fn bool_needs_a_value_exit_3(binary: &str) -> Result<(), String> {
-    // Bare --bool with nothing after it, and an explicit empty confidence
-    // token: both are usage errors, and neither may reach the config or
-    // the network.
+fn bool_needs_a_value_exit_3(binary: &str, mock: &Mock) -> Result<(), String> {
     for args in [
-        vec!["--config", "/tmp/dt-help.json", "decide", "--bool"],
-        vec!["--config", "/tmp/dt-help.json", "decide", "--bool", "", "q"],
+        vec!["--route", "decision-api", "--bool"],
+        vec!["--route", "decision-api", "--bool", "", "q"],
     ] {
         let run = run_binary(binary, &args, None);
         want_exit(&run, 3)?;
@@ -516,16 +459,16 @@ fn bool_needs_a_value_exit_3(binary: &str) -> Result<(), String> {
             "must name the missing --bool value",
         )?;
     }
+    check(mock.request_count() == 0, "no request may leave for a usage error")?;
     Ok(())
 }
 
-fn bool_malformed_confidence_exit_3(binary: &str) -> Result<(), String> {
+fn bool_malformed_confidence_exit_3(binary: &str, mock: &Mock) -> Result<(), String> {
     for bad in ["abc", "0,9"] {
-        let mock = Mock::start(vec![]);
-        let fixture = Fixture::single("bool-malformed", &mock, "bearer", "test-model");
+        mock.set_script(Vec::new());
         let run = run_binary(
             binary,
-            &["--config", &fixture.config, "decide", "--bool", bad, "q"],
+            &["--route", "decision-api", "--bool", bad, "q"],
             None,
         );
         want_exit(&run, 3)?;
@@ -536,13 +479,12 @@ fn bool_malformed_confidence_exit_3(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn bool_out_of_range_confidence_exit_3(binary: &str) -> Result<(), String> {
+fn bool_out_of_range_confidence_exit_3(binary: &str, mock: &Mock) -> Result<(), String> {
     for bad in ["1.5", "-0.25", "2"] {
-        let mock = Mock::start(vec![]);
-        let fixture = Fixture::single("bool-range", &mock, "bearer", "test-model");
+        mock.set_script(Vec::new());
         let run = run_binary(
             binary,
-            &["--config", &fixture.config, "decide", "--bool", bad, "q"],
+            &["--route", "decision-api", "--bool", bad, "q"],
             None,
         );
         want_exit(&run, 3)?;
@@ -553,13 +495,12 @@ fn bool_out_of_range_confidence_exit_3(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn bool_non_finite_confidence_exit_3(binary: &str) -> Result<(), String> {
+fn bool_non_finite_confidence_exit_3(binary: &str, mock: &Mock) -> Result<(), String> {
     for bad in ["nan", "inf"] {
-        let mock = Mock::start(vec![]);
-        let fixture = Fixture::single("bool-finite", &mock, "bearer", "test-model");
+        mock.set_script(Vec::new());
         let run = run_binary(
             binary,
-            &["--config", &fixture.config, "decide", "--bool", bad, "q"],
+            &["--route", "decision-api", "--bool", bad, "q"],
             None,
         );
         want_exit(&run, 3)?;
@@ -570,11 +511,10 @@ fn bool_non_finite_confidence_exit_3(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-// --json and --bool are mutually exclusive, in either order.
-fn json_and_bool_exit_3(binary: &str) -> Result<(), String> {
+fn json_and_bool_exit_3(binary: &str, _mock: &Mock) -> Result<(), String> {
     let run = run_binary(
         binary,
-        &["--config", "/tmp/dt-help.json", "decide", "--json", "--bool", "0.9", "q"],
+        &["--json", "--bool", "0.9", "q"],
         None,
     );
     want_exit(&run, 3)?;
@@ -586,10 +526,10 @@ fn json_and_bool_exit_3(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn bool_and_json_exit_3(binary: &str) -> Result<(), String> {
+fn bool_and_json_exit_3(binary: &str, _mock: &Mock) -> Result<(), String> {
     let run = run_binary(
         binary,
-        &["--config", "/tmp/dt-help.json", "decide", "--bool", "0.9", "--json", "q"],
+        &["--bool", "0.9", "--json", "q"],
         None,
     );
     want_exit(&run, 3)?;
@@ -601,11 +541,10 @@ fn bool_and_json_exit_3(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn bool_flag_as_value_exit_3(binary: &str) -> Result<(), String> {
-    // A flag immediately after --bool is not swallowed as its confidence.
+fn bool_flag_as_value_exit_3(binary: &str, _mock: &Mock) -> Result<(), String> {
     let conflict = run_binary(
         binary,
-        &["--config", "/tmp/dt-help.json", "decide", "--bool", "--json", "q"],
+        &["--bool", "--json", "q"],
         None,
     );
     want_exit(&conflict, 3)?;
@@ -619,7 +558,7 @@ fn bool_flag_as_value_exit_3(binary: &str) -> Result<(), String> {
 
     let missing = run_binary(
         binary,
-        &["--config", "/tmp/dt-help.json", "decide", "--bool", "--route", "main", "q"],
+        &["--bool", "--route", "decision-api", "q"],
         None,
     );
     want_exit(&missing, 3)?;
@@ -633,44 +572,56 @@ fn bool_flag_as_value_exit_3(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-// ---- decide --json / --bool against a live mock ----
+// ---- decide --json / --bool against the loopback mock ----
 
-fn decide_json_allows_exit_0(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"allow","confidence":0.97}"#,
-        "test-model",
+fn decide_json_allows_exit_0(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_legacy(
+        "allow",
+        r#"{"allow":0.97,"deny":0.03}"#,
     ))]);
-    let fixture = Fixture::single("json-allow", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--json", "may I list /tmp?"], None);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--json", "may I list /tmp?"],
+        None,
+    );
     want_exit(&run, 0)?;
     check(run.stdout.contains("\"decision\":\"allow\""), "envelope must carry the decision")?;
     check(run.stdout.contains("\"confidence\":0.97"), "envelope must carry the confidence")?;
-    check(run.stdout.contains("\"route\":\"main\""), "envelope must name the route")?;
-    check(run.stdout.contains("\"upstream\":\"openai-chat\""), "envelope must name the upstream")?;
-    check(run.stdout.contains("\"model\":\"test-model\""), "envelope must name the model")?;
+    check(run.stdout.contains("\"route\":\"decision-api\""), "envelope must name the route")?;
+    check(run.stdout.contains("\"upstream\":\"decision-api\""), "envelope must name the upstream")?;
+    check(run.stdout.contains("\"model\":\"SenseNova-Decision\""), "envelope must name the model")?;
     check(mock.request_count() == 1, "exactly one upstream request")?;
+    let request = mock.first_request();
+    check(request.starts_with("POST /v1/decisions "), "request must hit the route endpoint")?;
+    check(request.contains("\"questions\""), "native request must be state/questions shaped")?;
+    check(request.contains("may I list /tmp?"), "query must ride the question instructions")?;
     Ok(())
 }
 
-fn decide_json_denial_exit_0(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"deny","confidence":0.2}"#,
-        "test-model",
+fn decide_json_denial_exit_0(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_legacy(
+        "deny",
+        r#"{"deny":0.2,"allow":0.8}"#,
     ))]);
-    let fixture = Fixture::single("json-deny", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--json", "rm -rf /"], None);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--json", "rm -rf /"],
+        None,
+    );
     want_exit(&run, 0)?;
     check(run.stdout.contains("\"decision\":\"deny\""), "envelope must carry the deny")?;
     Ok(())
 }
 
-fn decide_json_refusal_exit_0(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
+fn decide_json_refusal_exit_0(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_response(
         r#"{"refusal":"outside my policy"}"#,
-        "test-model",
     ))]);
-    let fixture = Fixture::single("json-refusal", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--json", "q"], None);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--json", "q"],
+        None,
+    );
     want_exit(&run, 0)?;
     check(run.stdout.contains("\"refusal\":true"), "a refusal must be flagged as one")?;
     check(
@@ -680,42 +631,45 @@ fn decide_json_refusal_exit_0(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn bool_allow_exit_0_no_stdout(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"allow","confidence":0.97}"#,
-        "test-model",
+fn bool_allow_exit_0_no_stdout(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_legacy(
+        "allow",
+        r#"{"allow":0.97,"deny":0.03}"#,
     ))]);
-    let fixture = Fixture::single("bool-allow", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "ls /tmp"], None);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "ls /tmp"],
+        None,
+    );
     want_exit(&run, 0)?;
     check(run.stdout.is_empty(), "decide --bool prints no decision JSON")?;
     check(run.stderr.is_empty(), "decide --bool is quiet on success")?;
     Ok(())
 }
 
-fn bool_allow_below_threshold_exit_2(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"allow","confidence":0.42}"#,
-        "test-model",
+fn bool_allow_below_threshold_exit_2(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_legacy(
+        "allow",
+        r#"{"allow":0.42,"deny":0.58}"#,
     ))]);
-    let fixture = Fixture::single("bool-below", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
+    );
     want_exit(&run, 2)?;
     check(run.stdout.is_empty(), "decide --bool prints no decision JSON")?;
     check(run.stderr.is_empty(), "an allow below the confidence is not an error")?;
     Ok(())
 }
 
-fn bool_allow_at_threshold_exit_0(binary: &str) -> Result<(), String> {
-    // The boundary is inclusive: confidence == the CLI value still allows,
-    // at the decimal edge and at 1.
+fn bool_allow_at_threshold_exit_0(binary: &str, mock: &Mock) -> Result<(), String> {
     for (confidence, given) in [("0.9", "0.9"), ("1.0", "1")] {
-        let content = format!("{{\"decision\":\"allow\",\"confidence\":{confidence}}}");
-        let mock = Mock::start(vec![Script::Respond(chat_response(&content, "test-model"))]);
-        let fixture = Fixture::single("bool-edge", &mock, "bearer", "test-model");
+        let probabilities = format!("{{\"allow\":{confidence}}}");
+        mock.set_script(vec![Script::Respond(native_legacy("allow", &probabilities))]);
         let run = run_binary(
             binary,
-            &["--config", &fixture.config, "decide", "--bool", given, "q"],
+            &["--route", "decision-api", "--bool", given, "q"],
             None,
         );
         want_exit(&run, 0)?;
@@ -724,103 +678,81 @@ fn bool_allow_at_threshold_exit_0(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn bool_deny_exit_1(binary: &str) -> Result<(), String> {
-    // A deny is exit 1 whatever the confidence says: only allow is
-    // thresholded.
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"deny","confidence":0.2}"#,
-        "test-model",
+fn bool_deny_exit_1(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_legacy(
+        "deny",
+        r#"{"deny":0.2,"allow":0.8}"#,
     ))]);
-    let fixture = Fixture::single("bool-deny", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
+    );
     want_exit(&run, 1)?;
     check(run.stdout.is_empty(), "decide --bool prints no decision JSON")?;
     Ok(())
 }
 
-fn bool_ask_exit_2(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"ask","confidence":0.95}"#,
-        "test-model",
+fn bool_ask_exit_2(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_legacy(
+        "ask",
+        r#"{"ask":0.95,"allow":0.05}"#,
     ))]);
-    let fixture = Fixture::single("bool-ask", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
+    );
     want_exit(&run, 2)?;
     Ok(())
 }
 
-fn bool_challenge_exit_2(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"challenge","confidence":0.95}"#,
-        "test-model",
+fn bool_challenge_exit_2(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_legacy(
+        "challenge",
+        r#"{"challenge":0.95,"allow":0.05}"#,
     ))]);
-    let fixture = Fixture::single("bool-challenge", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
+    );
     want_exit(&run, 2)?;
     Ok(())
 }
 
-fn bool_refusal_exit_2(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
+fn bool_refusal_exit_2(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_response(
         r#"{"refusal":"no"}"#,
-        "test-model",
     ))]);
-    let fixture = Fixture::single("bool-refusal", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
+    );
     want_exit(&run, 2)?;
     Ok(())
 }
 
-fn bool_missing_provider_confidence_exit_4(binary: &str) -> Result<(), String> {
-    // A decision without a provider confidence cannot be thresholded:
-    // an invalid provider response, exit 4.
-    let mock = Mock::start(vec![Script::Respond(chat_response(
+fn bool_missing_provider_confidence_exit_4(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_response(
         r#"{"decision":"allow"}"#,
-        "test-model",
     ))]);
-    let fixture = Fixture::single("bool-no-conf", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
+    );
     want_exit(&run, 4)?;
     check(run.stdout.is_empty(), "no envelope for an incomplete answer")?;
     check(run.stderr.contains("confidence"), "must name the missing confidence")?;
     Ok(())
 }
 
-fn upstream_error_redacts_credential(binary: &str) -> Result<(), String> {
-    const KEY: &str = "dummy-key-0123456789abcdef";
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        &format!("garbage {KEY}"),
-        "test-model",
-    ))]);
-    let fixture = Fixture::single("redacted-error", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
-    want_exit(&run, 4)?;
-    check(!run.stderr.contains(KEY), "the error leaked the credential")?;
-    check(!run.stderr.contains("garbage"), "the error quoted upstream content")?;
-    check(run.stdout.is_empty(), "operational errors print no envelope")?;
-    Ok(())
-}
-
-fn decision_and_refusal_exit_4(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"allow","confidence":0.97,"refusal":"no"}"#,
-        "test-model",
-    ))]);
-    let fixture = Fixture::single("decision-and-refusal", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
-    want_exit(&run, 4)?;
-    check(run.stdout.is_empty(), "ambiguous content must not produce an allow")?;
-    Ok(())
-}
-
-// ---- route selection ----
-
-fn unknown_route_exit_3(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![]);
-    let fixture = Fixture::single("unknown-route", &mock, "bearer", "test-model");
+fn unknown_route_exit_3(binary: &str, mock: &Mock) -> Result<(), String> {
     let run = run_binary(
         binary,
-        &["--config", &fixture.config, "decide", "--route", "ghost", "--bool", "0.9", "q"],
+        &["--route", "ghost", "--bool", "0.9", "q"],
         None,
     );
     want_exit(&run, 3)?;
@@ -829,266 +761,101 @@ fn unknown_route_exit_3(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn no_default_route_exit_3(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![]);
-    let fixture = Fixture::with_routes(
-        "no-default",
-        &route_json("main", &mock.url, "bearer", "test-model", 30_000, 262_144, 262_144),
-        None,
-    );
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
-    want_exit(&run, 3)?;
-    check(run.stderr.contains("defaultRoute"), "must explain the missing default")?;
-    check(mock.request_count() == 0, "no request may be sent")?;
-    Ok(())
-}
-
-fn default_route_is_used(binary: &str) -> Result<(), String> {
-    let main_mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"allow","confidence":0.97}"#,
-        "test-model",
-    ))]);
-    let alt_mock = Mock::start(vec![]);
-    let fixture = Fixture::with_routes(
-        "default-used",
-        &format!(
-            "{},{}",
-            route_json("main", &main_mock.url, "bearer", "test-model", 30_000, 262_144, 262_144),
-            route_json("alt", &alt_mock.url, "bearer", "test-model", 30_000, 262_144, 262_144),
-        ),
-        Some("main"),
-    );
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
-    want_exit(&run, 0)?;
-    check(main_mock.request_count() == 1, "the default route must be used")?;
-    check(alt_mock.request_count() == 0, "the other route must stay untouched")?;
-    Ok(())
-}
-
-fn explicit_route_beats_default(binary: &str) -> Result<(), String> {
-    let main_mock = Mock::start(vec![]);
-    let alt_mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"deny","confidence":0.2}"#,
-        "test-model",
-    ))]);
-    let fixture = Fixture::with_routes(
-        "explicit-route",
-        &format!(
-            "{},{}",
-            route_json("main", &main_mock.url, "bearer", "test-model", 30_000, 262_144, 262_144),
-            route_json("alt", &alt_mock.url, "bearer", "test-model", 30_000, 262_144, 262_144),
-        ),
-        Some("main"),
-    );
-    let run = run_binary(
-        binary,
-        &["--config", &fixture.config, "decide", "--route", "alt", "--bool", "0.9", "q"],
-        None,
-    );
-    want_exit(&run, 1)?;
-    check(alt_mock.request_count() == 1, "the explicit route must be used")?;
-    check(main_mock.request_count() == 0, "the default must not be used")?;
-    Ok(())
-}
-
-fn no_failover_to_other_route(binary: &str) -> Result<(), String> {
-    // main points at a dead port, alt is alive: a failure on main must not
-    // touch alt.
-    let dead = TcpListener::bind("127.0.0.1:0").unwrap();
-    let dead_url = format!("http://127.0.0.1:{}", dead.local_addr().unwrap().port());
-    drop(dead);
-    let alt_mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"allow","confidence":0.97}"#,
-        "test-model",
-    ))]);
-    let fixture = Fixture::with_routes(
-        "no-failover",
-        &format!(
-            "{},{}",
-            route_json("main", &dead_url, "bearer", "test-model", 5_000, 262_144, 262_144),
-            route_json("alt", &alt_mock.url, "bearer", "test-model", 30_000, 262_144, 262_144),
-        ),
-        Some("main"),
-    );
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
-    want_exit(&run, 3)?;
-    check(alt_mock.request_count() == 0, "no failover to the other route")?;
-    Ok(())
-}
-
 // ---- operational failures ----
 
-fn transport_error_exit_3(binary: &str) -> Result<(), String> {
-    let dead = TcpListener::bind("127.0.0.1:0").unwrap();
-    let dead_url = format!("http://127.0.0.1:{}", dead.local_addr().unwrap().port());
-    drop(dead);
-    let fixture = Fixture::with_routes(
-        "transport",
-        &route_json("main", &dead_url, "bearer", "test-model", 5_000, 262_144, 262_144),
-        Some("main"),
+fn upstream_http_error_exit_4(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(http_response(500, "upstream broke"))]);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
     );
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
-    want_exit(&run, 3)?;
-    check(run.stderr.contains("transport"), "must report the transport failure")?;
-    Ok(())
-}
-
-fn upstream_timeout_exit_4(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Stall]);
-    let fixture = Fixture::with_routes(
-        "timeout",
-        &route_json("main", &mock.url, "bearer", "test-model", 400, 262_144, 262_144),
-        Some("main"),
-    );
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
-    want_exit(&run, 4)?;
-    check(run.stderr.contains("timed out"), "must report the timeout")?;
-    Ok(())
-}
-
-fn upstream_http_error_exit_4(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(http_response(500, "upstream broke"))]);
-    let fixture = Fixture::single("http-error", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
     want_exit(&run, 4)?;
     check(run.stderr.contains("500"), "must report the HTTP status")?;
     Ok(())
 }
 
-fn upstream_invalid_content_exit_4(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response("garbage not json", "test-model"))]);
-    let fixture = Fixture::single("invalid-content", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
+fn upstream_invalid_content_exit_4(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(http_response(200, "garbage not json"))]);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
+    );
     want_exit(&run, 4)?;
-    check(run.stderr.contains("decision"), "must report the invalid answer")?;
+    check(run.stderr.contains("upstream"), "must report the invalid answer")?;
     Ok(())
 }
 
-fn model_mismatch_exit_4(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"allow","confidence":0.97}"#,
-        "not-the-model",
+fn decision_and_refusal_exit_4(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_response(
+        r#"{"decision":"allow","confidence":0.97,"refusal":"no"}"#,
     ))]);
-    let fixture = Fixture::single("model-mismatch", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
+    );
+    want_exit(&run, 4)?;
+    check(run.stdout.is_empty(), "ambiguous content must not produce an allow")?;
+    Ok(())
+}
+
+fn model_mismatch_exit_4(binary: &str, mock: &Mock) -> Result<(), String> {
+    let body = "{\"model\":\"not-the-model\",\"answers\":{\"permission\":{\"decision\":\"allow\",\"confidence\":0.97}}}";
+    mock.set_script(vec![Script::Respond(http_response(200, body))]);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
+    );
     want_exit(&run, 4)?;
     check(run.stderr.contains("model mismatch"), "must report the mismatch")?;
     Ok(())
 }
 
-fn response_cap_exit_4(binary: &str) -> Result<(), String> {
+fn response_cap_exit_4(binary: &str, mock: &Mock) -> Result<(), String> {
     let big = "y".repeat(300_000);
-    let mock = Mock::start(vec![Script::Respond(http_response(200, &big))]);
-    let fixture = Fixture::with_routes(
-        "resp-cap",
-        &route_json("main", &mock.url, "none", "test-model", 30_000, 262_144, 1024),
-        Some("main"),
+    mock.set_script(vec![Script::Respond(http_response(200, &big))]);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
     );
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
     want_exit(&run, 4)?;
     check(run.stderr.contains("cap"), "must report the response cap")?;
     Ok(())
 }
 
-fn request_cap_exit_3(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![]);
-    let fixture = Fixture::with_routes(
-        "req-cap",
-        &route_json("main", &mock.url, "none", "test-model", 30_000, 1024, 262_144),
-        Some("main"),
+fn request_cap_exit_3(binary: &str, mock: &Mock) -> Result<(), String> {
+    // A 300 KiB state rides stdin (argv cannot carry it); the assembled
+    // request exceeds the built-in route's 256 KiB request cap.
+    let payload = format!(
+        "{{\"state\":\"{}\",\"instructions\":\"q\",\"timeoutMs\":20000}}",
+        "z".repeat(300_000)
     );
-    let long_query = "z".repeat(4096);
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", &long_query], None);
+    let run = run_named(
+        "decide-stdio",
+        binary,
+        &["--route", "decision-api"],
+        Some(&payload),
+    );
     want_exit(&run, 3)?;
     check(run.stderr.contains("cap"), "must report the request cap")?;
     check(mock.request_count() == 0, "nothing may be sent over cap")?;
     Ok(())
 }
 
-fn missing_credential_exit_3(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![]);
-    let dir = scratch("missing-cred");
-    let key = write_key(&dir, "dummy.key", "dummy-key\n", 0o600);
-    let route = route_json("main", &mock.url, "bearer", "test-model", 30_000, 262_144, 262_144)
-        .replace("__KEY__", &key);
-    let config = write_config(&dir, &config_body(&route, Some("main")));
-    let broken_body = std::fs::read_to_string(&config)
-        .expect("read config")
-        .replace("dummy.key", "missing.key");
-    let broken_path = dir.join("missing-routes.json");
-    std::fs::write(&broken_path, broken_body).expect("write broken config");
-    let broken = broken_path.to_str().unwrap().to_string();
-    let run = run_binary(binary, &["--config", &broken, "decide", "--bool", "0.9", "q"], None);
-    drop_scratch(&dir);
-    want_exit(&run, 3)?;
-    check(run.stderr.contains("credential"), "must report the credential failure")?;
-    check(mock.request_count() == 0, "no request without credentials")?;
-    Ok(())
-}
-
-fn loose_credential_exit_3(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![]);
-    let dir = scratch("loose-cred");
-    let key = write_key(&dir, "loose.key", "dummy-key\n", 0o644);
-    let route = route_json("main", &mock.url, "bearer", "test-model", 30_000, 262_144, 262_144)
-        .replace("__KEY__", &key);
-    let config = write_config(&dir, &config_body(&route, Some("main")));
-    let run = run_binary(binary, &["--config", &config, "decide", "--bool", "0.9", "q"], None);
-    drop_scratch(&dir);
-    want_exit(&run, 3)?;
-    check(run.stderr.contains("0600") || run.stderr.contains("owner-only"), "must report the loose mode")?;
-    check(mock.request_count() == 0, "no request without credentials")?;
-    Ok(())
-}
-
-// ---- auth injection, verified on the wire ----
-
-fn bearer_header_is_sent(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"allow","confidence":0.97}"#,
-        "test-model",
+fn auth_none_skips_credential_file(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_legacy(
+        "allow",
+        r#"{"allow":0.97,"deny":0.03}"#,
     ))]);
-    let fixture = Fixture::single("bearer", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
-    want_exit(&run, 0)?;
-    check(
-        mock.first_request().contains("authorization: Bearer dummy-key-0123456789abcdef"),
-        "the bearer header must reach the upstream",
-    )?;
-    Ok(())
-}
-
-fn x_api_key_header_is_sent(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"allow","confidence":0.97}"#,
-        "test-model",
-    ))]);
-    let fixture = Fixture::single("xapi", &mock, "x-api-key", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--bool", "0.9", "q"], None);
-    want_exit(&run, 0)?;
-    check(
-        mock.first_request().contains("x-api-key: dummy-key-0123456789abcdef"),
-        "the x-api-key header must reach the upstream",
-    )?;
-    check(
-        !mock.first_request().to_ascii_lowercase().contains("authorization:"),
-        "x-api-key routes send no bearer header",
-    )?;
-    Ok(())
-}
-
-fn auth_none_skips_credential_file(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"allow","confidence":0.97}"#,
-        "test-model",
-    ))]);
-    let dir = scratch("auth-none");
-    let missing = dir.join("missing.key").to_str().unwrap().to_string();
-    let route = route_json("main", &mock.url, "none", "test-model", 30_000, 262_144, 262_144)
-        .replace("__KEY__", &missing);
-    let config = write_config(&dir, &config_body(&route, Some("main")));
-    let run = run_binary(binary, &["--config", &config, "decide", "--bool", "0.9", "q"], None);
-    drop_scratch(&dir);
+    let run = run_binary(
+        binary,
+        &["--route", "decision-api", "--bool", "0.9", "q"],
+        None,
+    );
     want_exit(&run, 0)?;
     let request = mock.first_request().to_ascii_lowercase();
     check(!request.contains("authorization:"), "auth none sent a bearer header")?;
@@ -1096,145 +863,38 @@ fn auth_none_skips_credential_file(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-// ---- native upstream families: request shape, auth and response
-// normalization on the wire (openai-chat is covered above) ----
-
-fn sensenova_native_round_trip(binary: &str) -> Result<(), String> {
-    // The native families speak one state/questions protocol: the request
-    // carries the model (when the route names one), the state and one
-    // permission question, and the answer rides answers.permission as a
-    // legacy choice+probabilities object that the translator normalizes
-    // into the canonical decision+confidence envelope.
-    let mock = Mock::start(vec![Script::Respond(native_legacy_response(
-        "allow",
-        r#"{"allow":0.91,"deny":0.09}"#,
-    ))]);
-    let fixture = Fixture::family("sensenova", "sensenova",
-        "/compatible/gpt/v1/chat/completions", &mock, "bearer", "SenseChat-5");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--json", "may I list /tmp?"], None);
-    want_exit(&run, 0)?;
-    check(run.stdout.contains("\"decision\":\"allow\""), "the native choice must normalize into a decision")?;
-    check(run.stdout.contains("\"confidence\":0.91"), "the selected probability must normalize into the confidence")?;
-    check(run.stdout.contains("\"probabilities\":{\"allow\":0.91"), "the raw probabilities must pass through")?;
-    check(run.stdout.contains("\"upstream\":\"sensenova\""), "the envelope must name the family")?;
-    check(run.stdout.contains("\"route\":\"main\""), "the envelope must name the route")?;
-    check(run.stdout.contains("\"model\":\"SenseChat-5\""), "the envelope must name the model")?;
-    let request = mock.first_request();
-    check(
-        request.starts_with("POST /compatible/gpt/v1/chat/completions "),
-        "the request must hit the configured endpoint path",
-    )?;
-    check(
-        request.contains("authorization: Bearer dummy-key-0123456789abcdef"),
-        "the bearer header must reach the native upstream",
-    )?;
-    check(request.contains("\"questions\""), "the native request must be state/questions shaped")?;
-    check(request.contains("\"permission\""), "the native request must carry the permission question")?;
-    check(request.contains("SenseChat-5"), "the request must carry the model")?;
-    check(request.contains("may I list /tmp?"), "the query must ride the question instructions")?;
-    check(mock.request_count() == 1, "exactly one upstream request")?;
-    Ok(())
-}
-
-fn parallel_native_round_trip(binary: &str) -> Result<(), String> {
-    // Parallel speaks the same native state/questions dialect with
-    // x-api-key auth; a native deny normalizes into the canonical deny
-    // envelope with the selected probability as the confidence.
-    let mock = Mock::start(vec![Script::Respond(native_legacy_response(
-        "deny",
-        r#"{"deny":0.87}"#,
-    ))]);
-    let fixture = Fixture::family("parallel", "parallel",
-        "/v1/chat/completions", &mock, "x-api-key", "parallel-echo");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--json", "rm -rf /"], None);
-    want_exit(&run, 0)?;
-    check(run.stdout.contains("\"decision\":\"deny\""), "the native choice must normalize into a decision")?;
-    check(run.stdout.contains("\"confidence\":0.87"), "the selected probability must normalize into the confidence")?;
-    check(run.stdout.contains("\"upstream\":\"parallel\""), "the envelope must name the family")?;
-    check(run.stdout.contains("\"route\":\"main\""), "the envelope must name the route")?;
-    let request = mock.first_request();
-    check(
-        request.starts_with("POST /v1/chat/completions "),
-        "the request must hit the configured endpoint path",
-    )?;
-    check(
-        request.contains("x-api-key: dummy-key-0123456789abcdef"),
-        "the x-api-key header must reach the native upstream",
-    )?;
-    check(
-        !request.to_ascii_lowercase().contains("authorization:"),
-        "x-api-key routes send no bearer header",
-    )?;
-    check(request.contains("\"questions\""), "the native request must be state/questions shaped")?;
-    check(request.contains("parallel-echo"), "the request must carry the model")?;
-    check(request.contains("rm -rf /"), "the query must ride the question instructions")?;
-    check(mock.request_count() == 1, "exactly one upstream request")?;
-    Ok(())
-}
-
-fn decision_api_native_round_trip(binary: &str) -> Result<(), String> {
-    // decision-api is the same native protocol with no model and no auth:
-    // the route's model may be empty, so the request carries none and the
-    // envelope reports the empty model.
-    let mock = Mock::start(vec![Script::Respond(native_legacy_response(
-        "allow",
-        r#"{"allow":0.93,"ask":0.07}"#,
-    ))]);
-    let fixture = Fixture::family("decision-api", "decision-api",
-        "/v1/decide", &mock, "none", "");
-    let run = run_binary(binary, &["--config", &fixture.config, "decide", "--json", "may I read /etc/hosts?"], None);
-    want_exit(&run, 0)?;
-    check(run.stdout.contains("\"decision\":\"allow\""), "the native choice must normalize into a decision")?;
-    check(run.stdout.contains("\"confidence\":0.93"), "the selected probability must normalize into the confidence")?;
-    check(run.stdout.contains("\"upstream\":\"decision-api\""), "the envelope must name the family")?;
-    check(run.stdout.contains("\"route\":\"main\""), "the envelope must name the route")?;
-    let request = mock.first_request();
-    check(
-        request.starts_with("POST /v1/decide "),
-        "the request must hit the configured endpoint path",
-    )?;
-    check(request.contains("\"questions\""), "the native request must be state/questions shaped")?;
-    check(request.contains("may I read /etc/hosts?"), "the query must ride the question instructions")?;
-    check(!request.contains("\"model\""), "an empty route model sends no model field")?;
-    let lower = request.to_ascii_lowercase();
-    check(!lower.contains("authorization:"), "auth none sent a bearer header")?;
-    check(!lower.contains("x-api-key:"), "auth none sent an x-api-key header")?;
-    check(mock.request_count() == 1, "exactly one upstream request")?;
-    Ok(())
-}
-
 // ---- stdio: one request per process ----
 
-fn stdio_allows_exit_0(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"allow","confidence":0.88}"#,
-        "test-model",
+fn stdio_allows_exit_0(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_legacy(
+        "allow",
+        r#"{"allow":0.88,"deny":0.12}"#,
     ))]);
-    let fixture = Fixture::single("stdio-allow", &mock, "bearer", "test-model");
-    let run = run_binary(
+    let run = run_named(
+        "decide-stdio",
         binary,
-        &["--config", &fixture.config, "stdio", "--route", "main"],
+        &["--route", "decision-api"],
         Some(r#"{"state":{"tool":"bash","command":"ls -la"},"instructions":"decide this","timeoutMs":20000}"#),
     );
     want_exit(&run, 0)?;
     check(run.stdout.contains("\"decision\":\"allow\""), "stdio must print the envelope")?;
     check(run.stdout.contains("\"confidence\":0.88"), "the envelope must carry the confidence")?;
-    check(run.stdout.contains("\"route\":\"main\""), "the envelope must name the route")?;
+    check(run.stdout.contains("\"route\":\"decision-api\""), "the envelope must name the route")?;
     let request = mock.first_request();
     check(request.contains("decide this"), "instructions must reach the upstream")?;
-    check(request.contains("ls -la"), "the state must ride the user message")?;
+    check(request.contains("ls -la"), "the state must ride the request")?;
     Ok(())
 }
 
-fn stdio_denial_exit_0(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
-        r#"{"decision":"deny","confidence":0.9}"#,
-        "test-model",
+fn stdio_denial_exit_0(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_legacy(
+        "deny",
+        r#"{"deny":0.9,"allow":0.1}"#,
     ))]);
-    let fixture = Fixture::single("stdio-deny", &mock, "bearer", "test-model");
-    let run = run_binary(
+    let run = run_named(
+        "decide-stdio",
         binary,
-        &["--config", &fixture.config, "stdio", "--route", "main"],
+        &["--route", "decision-api"],
         Some(r#"{"state":null,"instructions":"decide","timeoutMs":20000}"#),
     );
     want_exit(&run, 0)?;
@@ -1242,15 +902,14 @@ fn stdio_denial_exit_0(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn stdio_refusal_exit_0(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![Script::Respond(chat_response(
+fn stdio_refusal_exit_0(binary: &str, mock: &Mock) -> Result<(), String> {
+    mock.set_script(vec![Script::Respond(native_response(
         r#"{"refusal":"outside policy"}"#,
-        "test-model",
     ))]);
-    let fixture = Fixture::single("stdio-refusal", &mock, "bearer", "test-model");
-    let run = run_binary(
+    let run = run_named(
+        "decide-stdio",
         binary,
-        &["--config", &fixture.config, "stdio", "--route", "main"],
+        &["--route", "decision-api"],
         Some(r#"{"state":null,"instructions":"decide","timeoutMs":20000}"#),
     );
     want_exit(&run, 0)?;
@@ -1262,21 +921,19 @@ fn stdio_refusal_exit_0(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn stdio_needs_route_flag(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![]);
-    let fixture = Fixture::single("stdio-no-route", &mock, "bearer", "test-model");
-    let run = run_binary(binary, &["--config", &fixture.config, "stdio"], None);
+fn stdio_needs_route_flag(binary: &str, mock: &Mock) -> Result<(), String> {
+    let run = run_named("decide-stdio", binary, &[], None);
     want_exit(&run, 3)?;
     check(run.stderr.contains("--route"), "stdio must demand --route")?;
+    check(mock.request_count() == 0, "no request without a route")?;
     Ok(())
 }
 
-fn stdio_malformed_request_exit_3(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![]);
-    let fixture = Fixture::single("stdio-bad", &mock, "bearer", "test-model");
-    let run = run_binary(
+fn stdio_malformed_request_exit_3(binary: &str, mock: &Mock) -> Result<(), String> {
+    let run = run_named(
+        "decide-stdio",
         binary,
-        &["--config", &fixture.config, "stdio", "--route", "main"],
+        &["--route", "decision-api"],
         Some("{not json"),
     );
     want_exit(&run, 3)?;
@@ -1285,28 +942,28 @@ fn stdio_malformed_request_exit_3(binary: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn stdio_empty_stdin_exit_3(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![]);
-    let fixture = Fixture::single("stdio-empty", &mock, "bearer", "test-model");
-    let run = run_binary(
+fn stdio_empty_stdin_exit_3(binary: &str, mock: &Mock) -> Result<(), String> {
+    let run = run_named(
+        "decide-stdio",
         binary,
-        &["--config", &fixture.config, "stdio", "--route", "main"],
+        &["--route", "decision-api"],
         Some(""),
     );
     want_exit(&run, 3)?;
     check(run.stderr.contains("stdin"), "must report the empty stdin")?;
+    check(mock.request_count() == 0, "no request from empty stdin")?;
     Ok(())
 }
 
-fn stdio_extra_field_exit_3(binary: &str) -> Result<(), String> {
-    let mock = Mock::start(vec![]);
-    let fixture = Fixture::single("stdio-extra", &mock, "bearer", "test-model");
-    let run = run_binary(
+fn stdio_extra_field_exit_3(binary: &str, mock: &Mock) -> Result<(), String> {
+    let run = run_named(
+        "decide-stdio",
         binary,
-        &["--config", &fixture.config, "stdio", "--route", "main"],
+        &["--route", "decision-api"],
         Some(r#"{"state":null,"instructions":"x","timeoutMs":1000,"extra":1}"#),
     );
     want_exit(&run, 3)?;
     check(run.stderr.contains("extra"), "must reject unknown request fields")?;
+    check(mock.request_count() == 0, "no request from a malformed ask")?;
     Ok(())
 }

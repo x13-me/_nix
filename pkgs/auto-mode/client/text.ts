@@ -2,13 +2,9 @@ import type { ZodError } from "zod";
 import type {
   AutoModeMode,
   AutoModeSettings,
-  HttpProviderConfig,
-  ProviderKind,
-  ProviderTransport,
 } from "../shared/settings";
 
 type AutoModeBridge = AutoModeSettings["bridge"];
-type AuthHeaderValue = HttpProviderConfig["authHeader"];
 
 export function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -63,35 +59,21 @@ export function bridgeLabel(bridge: AutoModeBridge): string {
   }
 }
 
-export function authHeaderLabel(header: AuthHeaderValue): string {
-  switch (header) {
-    case "bearer":
-      return "Bearer token";
-    case "x-api-key":
-      return "x-api-key header";
-    case "none":
-      return "None";
-  }
-}
-
-export function providerLabel(provider: ProviderKind): string {
-  switch (provider) {
+export function upstreamLabel(upstream: string): string {
+  switch (upstream) {
     case "sensenova":
       return "SenseNova Decision";
     case "parallel":
       return "Parallel Decisions";
+    case "subq":
+      return "SubQ Snap";
     case "decision-api":
       return "Decision API";
     case "openai-chat":
       return "OpenAI-compatible chat";
-  }
-}
-
-export function transportLabel(transport: ProviderTransport): string {
-  switch (transport) {
-    case "http":
-      return "HTTP API";
-    case "stdio":
-      return "Stdio command";
+    case "nim":
+      return "NVIDIA NIM";
+    default:
+      return upstream;
   }
 }

@@ -113,6 +113,8 @@ in
     installPhase = ''
       runHook preInstall
       install -Dm755 build/decide $out/bin/decide
+      ln -s decide $out/bin/decide-stdio
+      ln -s decide $out/bin/decide-routes
       runHook postInstall
     '';
 

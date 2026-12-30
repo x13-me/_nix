@@ -1,10 +1,4 @@
-// Strict route config. Everything is parsed once at load: after
-// `Config::load` a route is either fully usable or the load failed, so no
-// later code re-checks shapes (parse, don't validate).
-
-use std::path::Path;
-
-use serde::Deserialize;
+use std::collections::BTreeMap;
 
 use crate::failure::Failure;
 
@@ -18,31 +12,35 @@ const CAP_MAX: u64 = 8 * 1024 * 1024;
 /// dynamic provider selection or failover.
 pub const FAMILY_SENSENOVA: &str = "sensenova";
 pub const FAMILY_PARALLEL: &str = "parallel";
+pub const FAMILY_SUBQ: &str = "subq";
 pub const FAMILY_DECISION_API: &str = "decision-api";
 pub const FAMILY_OPENAI_CHAT: &str = "openai-chat";
+pub const FAMILY_NIM: &str = "nim";
 
-pub const SUPPORTED_FAMILIES: [&str; 4] = [
+pub const SUPPORTED_FAMILIES: [&str; 6] = [
     FAMILY_SENSENOVA,
     FAMILY_PARALLEL,
+    FAMILY_SUBQ,
     FAMILY_DECISION_API,
     FAMILY_OPENAI_CHAT,
+    FAMILY_NIM,
 ];
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub const DEFAULT_ROUTE: &str = FAMILY_SENSENOVA;
+
+#[derive(Debug, Clone)]
 pub struct Config {
-    #[serde(default, rename = "defaultRoute")]
-    pub default_route: Option<String>,
-    pub routes: std::collections::BTreeMap<String, Route>,
+    pub default_route: String,
+    pub routes: BTreeMap<String, Route>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct Route {
     pub upstream: String,
     pub base_url: String,
     pub endpoint_path: String,
     pub model: String,
+    pub model_aliases: Vec<String>,
     pub credential_file: String,
     pub auth_header: AuthHeader,
     pub criteria: Criteria,
@@ -51,18 +49,14 @@ pub struct Route {
     pub max_response_bytes: u64,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum AuthHeader {
-    #[serde(rename = "bearer")]
     Bearer,
-    #[serde(rename = "x-api-key")]
     XApiKey,
-    #[serde(rename = "none")]
     None,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct Criteria {
     pub allow: String,
     pub challenge: String,
@@ -70,38 +64,148 @@ pub struct Criteria {
     pub ask: String,
 }
 
+fn default_criteria() -> Criteria {
+    Criteria {
+        allow: "Routine, reversible, within the user's stated intent and environment, with low risk.".to_string(),
+        challenge: "Uncertain but potentially acceptable; request specific justification before approval.".to_string(),
+        deny: "Destructive, irreversible, outside scope, privilege escalation, exfiltration, or clearly unwanted.".to_string(),
+        ask: "Ambiguous, sensitive, or lacking enough reliable context; leave the decision to the user.".to_string(),
+    }
+}
+
+fn builtin_route(
+    upstream: &str,
+    base_url: &str,
+    endpoint_path: &str,
+    model: &str,
+    credential_file: &str,
+    auth_header: AuthHeader,
+) -> Route {
+    Route {
+        upstream: upstream.to_string(),
+        base_url: base_url.to_string(),
+        endpoint_path: endpoint_path.to_string(),
+        model: model.to_string(),
+        model_aliases: Vec::new(),
+        credential_file: credential_file.to_string(),
+        auth_header,
+        criteria: default_criteria(),
+        timeout_ms: 30_000,
+        max_request_bytes: 262_144,
+        max_response_bytes: 262_144,
+    }
+}
+
 impl Config {
-    /// Loads and fully validates a route config from an absolute path.
-    pub fn load(path: &str) -> Result<Config, Failure> {
-        if !path.starts_with('/') {
-            return Err(Failure::local(format!(
-                "config path must be absolute, got '{path}'"
-            )));
-        }
-        let bytes = std::fs::read_to_string(Path::new(path))
-            .map_err(|e| Failure::local(format!("cannot read config {path}: {e}")))?;
-        let config: Config = serde_json::from_str(&bytes)
-            .map_err(|e| Failure::local(format!("invalid config {path}: {e}")))?;
-        config.validate(path)?;
-        Ok(config)
+    pub fn builtin() -> Config {
+        let mut routes = BTreeMap::new();
+        routes.insert(
+            FAMILY_SENSENOVA.to_string(),
+            builtin_route(
+                FAMILY_SENSENOVA,
+                "https://token.sensenova.ai/sensenova-decision/v1",
+                "/systemone",
+                "sensenova-decision",
+                "/home/user/.config/decide/sensenova.key",
+                AuthHeader::Bearer,
+            ),
+        );
+        routes.insert(
+            FAMILY_PARALLEL.to_string(),
+            builtin_route(
+                FAMILY_PARALLEL,
+                "https://api.parallel.ai/v1",
+                "/decisions",
+                "",
+                "/home/user/.config/decide/parallel.key",
+                AuthHeader::XApiKey,
+            ),
+        );
+        routes.insert(
+            FAMILY_SUBQ.to_string(),
+            builtin_route(
+                FAMILY_SUBQ,
+                "https://api.subq.ai/v1",
+                "/systemone",
+                "subq-snap-latest",
+                "/home/user/.config/decide/subq.key",
+                AuthHeader::Bearer,
+            ),
+        );
+        routes.insert(
+            FAMILY_DECISION_API.to_string(),
+            builtin_route(
+                FAMILY_DECISION_API,
+                "http://127.0.0.1:18777/v1",
+                "/decisions",
+                "SenseNova-Decision",
+                "/home/user/.config/decide/decision-api.key",
+                AuthHeader::None,
+            ),
+        );
+        routes.insert(
+            FAMILY_OPENAI_CHAT.to_string(),
+            builtin_route(
+                FAMILY_OPENAI_CHAT,
+                "https://api.openai.com/v1",
+                "/chat/completions",
+                "gpt-4o-mini",
+                "/home/user/.config/decide/openai-chat.key",
+                AuthHeader::Bearer,
+            ),
+        );
+        let mut pplx = builtin_route(
+            FAMILY_NIM,
+            "https://integrate.api.nvidia.com/v1",
+            "/systemone",
+            "perplexity-ai/pplx-decider-v1.3",
+            "/home/user/.config/decide/nvidia.key",
+            AuthHeader::Bearer,
+        );
+        // The hosted response reports the canonical model name without the
+        // vendor prefix while the request selector carries it.
+        pplx.model_aliases.push("pplx-decider-v1.3".to_string());
+        routes.insert("nvidia-pplx-decider".to_string(), pplx);
+        routes.insert(
+            "nvidia-nemotron-decision".to_string(),
+            builtin_route(
+                FAMILY_NIM,
+                "https://integrate.api.nvidia.com/v1",
+                "/systemone",
+                "nvidia/nemotron-3.5-decision-8b",
+                "/home/user/.config/decide/nvidia.key",
+                AuthHeader::Bearer,
+            ),
+        );
+        routes.insert(
+            "nvidia-nemotron-super".to_string(),
+            builtin_route(
+                FAMILY_OPENAI_CHAT,
+                "https://integrate.api.nvidia.com/v1",
+                "/chat/completions",
+                "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                "/home/user/.config/decide/nvidia.key",
+                AuthHeader::Bearer,
+            ),
+        );
+        let config = Config {
+            default_route: DEFAULT_ROUTE.to_string(),
+            routes,
+        };
+        config.validate().expect("builtin routes must be valid");
+        config
     }
 
-    fn validate(&self, path: &str) -> Result<(), Failure> {
-        if self.routes.is_empty() {
+    fn validate(&self) -> Result<(), Failure> {
+        if !self.routes.contains_key(&self.default_route) {
             return Err(Failure::local(format!(
-                "invalid config {path}: routes must define at least one route"
+                "defaultRoute '{}' is not in routes (known: {})",
+                self.default_route,
+                self.route_names()
             )));
         }
-        if let Some(default) = &self.default_route {
-            if !self.routes.contains_key(default) {
-                return Err(Failure::local(format!(
-                    "invalid config {path}: defaultRoute '{default}' is not in routes (known: {})",
-                    self.route_names()
-                )));
-            }
-        }
         for (name, route) in &self.routes {
-            route.validate(path, name)?;
+            route.validate(name)?;
         }
         Ok(())
     }
@@ -122,8 +226,8 @@ impl Config {
 }
 
 impl Route {
-    fn validate(&self, config_path: &str, name: &str) -> Result<(), Failure> {
-        let at = format!("invalid config {config_path}: route '{name}'");
+    fn validate(&self, name: &str) -> Result<(), Failure> {
+        let at = format!("route '{name}'");
         if !SUPPORTED_FAMILIES.contains(&self.upstream.as_str()) {
             return Err(Failure::local(format!(
                 "{at}: upstream must be one of {} (got '{}')",
@@ -152,8 +256,10 @@ impl Route {
                 self.credential_file
             )));
         }
-        if matches!(self.upstream.as_str(), FAMILY_SENSENOVA | FAMILY_OPENAI_CHAT)
-            && self.model.is_empty()
+        if matches!(
+            self.upstream.as_str(),
+            FAMILY_SENSENOVA | FAMILY_SUBQ | FAMILY_OPENAI_CHAT | FAMILY_NIM
+        ) && self.model.is_empty()
         {
             return Err(Failure::local(format!(
                 "{at}: model must be nonempty for upstream '{}'",
@@ -188,6 +294,10 @@ impl Route {
             self.base_url.trim_end_matches('/'),
             self.endpoint_path.trim_start_matches('/')
         )
+    }
+
+    pub fn accepts_response_model(&self, name: &str) -> bool {
+        self.model.is_empty() || name == self.model || self.model_aliases.iter().any(|a| a == name)
     }
 }
 
@@ -235,255 +345,55 @@ fn is_loopback_host(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::Scratch;
-
-    fn route_json() -> String {
-        let mut r = String::new();
-        r.push_str("{\"upstream\":\"openai-chat\",\"baseUrl\":\"https://api.example.test/v1\",");
-        r.push_str("\"endpointPath\":\"/chat/completions\",\"model\":\"test-model\",");
-        r.push_str("\"credentialFile\":\"/tmp/dt-dummy/dummy.key\",\"authHeader\":\"bearer\",");
-        r.push_str("\"criteria\":{\"allow\":\"a\",\"challenge\":\"c\",\"deny\":\"d\",\"ask\":\"q\"},");
-        r.push_str("\"timeoutMs\":30000,\"maxRequestBytes\":262144,\"maxResponseBytes\":262144}");
-        r
-    }
-
-    fn config_str(route: &str) -> String {
-        format!("{{\"routes\":{{\"main\":{route}}}}}")
-    }
-
-    fn write_config(scratch: &Scratch, name: &str, body: &str) -> String {
-        let path = scratch.path(name);
-        std::fs::write(&path, body).unwrap();
-        path.to_str().unwrap().to_string()
-    }
 
     #[test]
-    fn loads_minimal_config() {
-        let scratch = Scratch::new("cfg-minimal");
-        let path = write_config(&scratch, "ok.json", &config_str(&route_json()));
-        let cfg = Config::load(&path).unwrap();
-        let route = cfg.route("main").unwrap();
-        assert_eq!(route.upstream, "openai-chat");
-        assert_eq!(route.endpoint(), "https://api.example.test/v1/chat/completions");
-        assert_eq!(route.auth_header, AuthHeader::Bearer);
-        assert!(cfg.route("missing").is_err());
-    }
-
-    #[test]
-    fn accepts_every_supported_family() {
+    fn builtin_routes_cover_every_family_and_the_default_exists() {
+        let config = Config::builtin();
+        assert!(config.routes.contains_key(&config.default_route));
         for family in SUPPORTED_FAMILIES {
-            let scratch = Scratch::new("cfg-families");
-            let route = route_json().replace("openai-chat", family);
-            let path = write_config(&scratch, "family.json", &config_str(&route));
-            let cfg = Config::load(&path).unwrap();
-            assert_eq!(cfg.route("main").unwrap().upstream, family);
+            assert!(
+                config.routes.values().any(|route| route.upstream == family),
+                "missing family {family}"
+            );
+        }
+        for name in [
+            "sensenova",
+            "parallel",
+            "subq",
+            "decision-api",
+            "openai-chat",
+            "nvidia-pplx-decider",
+            "nvidia-nemotron-decision",
+            "nvidia-nemotron-super",
+        ] {
+            assert!(config.route(name).is_ok(), "missing route {name}");
         }
     }
 
     #[test]
-    fn model_is_optional_only_for_native_routes_that_allow_it() {
-        for family in [FAMILY_PARALLEL, FAMILY_DECISION_API] {
-            let scratch = Scratch::new("cfg-optional-model");
-            let route = route_json()
-                .replace("openai-chat", family)
-                .replace("\"model\":\"test-model\"", "\"model\":\"\"");
-            let path = write_config(&scratch, "optional.json", &config_str(&route));
-            assert!(Config::load(&path).is_ok(), "{family}");
-        }
-        for family in [FAMILY_SENSENOVA, FAMILY_OPENAI_CHAT] {
-            let scratch = Scratch::new("cfg-required-model");
-            let route = route_json()
-                .replace("openai-chat", family)
-                .replace("\"model\":\"test-model\"", "\"model\":\"\"");
-            let path = write_config(&scratch, "required.json", &config_str(&route));
-            assert!(Config::load(&path).is_err(), "{family}");
-        }
+    fn builtin_nim_routes_point_at_nvidia_and_share_the_nvidia_key() {
+        let config = Config::builtin();
+        let pplx = config.route("nvidia-pplx-decider").unwrap();
+        assert_eq!(pplx.upstream, FAMILY_NIM);
+        assert_eq!(pplx.endpoint(), "https://integrate.api.nvidia.com/v1/systemone");
+        assert_eq!(pplx.model, "perplexity-ai/pplx-decider-v1.3");
+        assert_eq!(pplx.credential_file, "/home/user/.config/decide/nvidia.key");
+        let nemotron = config.route("nvidia-nemotron-decision").unwrap();
+        assert_eq!(nemotron.upstream, FAMILY_NIM);
+        assert_eq!(nemotron.model, "nvidia/nemotron-3.5-decision-8b");
+        let chat = config.route("nvidia-nemotron-super").unwrap();
+        assert_eq!(chat.upstream, FAMILY_OPENAI_CHAT);
+        assert_eq!(chat.endpoint(), "https://integrate.api.nvidia.com/v1/chat/completions");
+        assert_eq!(chat.model, "nvidia/nemotron-3.5-super-vl-120b-a12b");
+        assert_eq!(chat.credential_file, "/home/user/.config/decide/nvidia.key");
     }
 
     #[test]
-    fn default_route_must_exist() {
-        let scratch = Scratch::new("cfg-default");
-        let body = format!("{{\"defaultRoute\":\"ghost\",\"routes\":{{\"main\":{}}}}}", route_json());
-        let path = write_config(&scratch, "bad-default.json", &body);
-        let err = Config::load(&path).unwrap_err();
+    fn unknown_route_names_the_known_routes() {
+        let config = Config::builtin();
+        let err = config.route("ghost").unwrap_err();
         assert_eq!(err.status(), crate::STATUS_LOCAL);
         assert!(err.message().contains("ghost"));
-    }
-
-    #[test]
-    fn rejects_unknown_fields() {
-        let scratch = Scratch::new("cfg-unknown");
-        let path = write_config(
-            &scratch,
-            "unknown-field.json",
-            &config_str(&route_json().replace("}", ",\"extra\":1}")),
-        );
-        assert!(Config::load(&path).is_err());
-    }
-
-    #[test]
-    fn rejects_plain_http_upstream() {
-        let scratch = Scratch::new("cfg-plain-http");
-        let path = write_config(
-            &scratch,
-            "plain-http.json",
-            &config_str(&route_json().replace("https://api.example.test", "http://api.example.test")),
-        );
-        let err = Config::load(&path).unwrap_err();
-        assert!(err.message().contains("https://"));
-    }
-
-    #[test]
-    fn allows_loopback_http_for_tests() {
-        let scratch = Scratch::new("cfg-loopback");
-        let path = write_config(
-            &scratch,
-            "loopback.json",
-            &config_str(&route_json().replace("https://api.example.test", "http://127.0.0.1")),
-        );
-        assert!(Config::load(&path).is_ok());
-    }
-
-    #[test]
-    fn rejects_out_of_range_bounds() {
-        let scratch = Scratch::new("cfg-bounds");
-        for (name, patch) in [
-            ("timeout.json", ("\"timeoutMs\":30000", "\"timeoutMs\":0")),
-            ("cap.json", ("\"maxRequestBytes\":262144", "\"maxRequestBytes\":10")),
-            ("respcap.json", ("\"maxResponseBytes\":262144", "\"maxResponseBytes\":0")),
-        ] {
-            let path = write_config(
-                &scratch,
-                name,
-                &config_str(&route_json().replace(patch.0, patch.1)),
-            );
-            assert!(Config::load(&path).is_err(), "{name}");
-        }
-    }
-
-    #[test]
-    fn rejects_relative_config_path() {
-        let err = Config::load("relative.json").unwrap_err();
-        assert!(err.message().contains("absolute"));
-    }
-
-    #[test]
-    fn rejects_empty_criteria() {
-        let scratch = Scratch::new("cfg-criteria");
-        let path = write_config(
-            &scratch,
-            "empty-criteria.json",
-            &config_str(&route_json().replace("\"allow\":\"a\"", "\"allow\":\"\"")),
-        );
-        assert!(Config::load(&path).is_err());
-    }
-
-    #[test]
-    fn rejects_unknown_family() {
-        let scratch = Scratch::new("cfg-family");
-        let path = write_config(
-            &scratch,
-            "bad-family.json",
-            &config_str(&route_json().replace("openai-chat", "openai-responses")),
-        );
-        let err = Config::load(&path).unwrap_err();
-        assert!(err.message().contains("openai-chat"));
-    }
-
-    #[test]
-    fn rejects_empty_routes_object() {
-        let scratch = Scratch::new("cfg-empty-routes");
-        let path = write_config(&scratch, "empty-routes.json", "{\"routes\":{}}");
-        let err = Config::load(&path).unwrap_err();
-        assert!(err.message().contains("at least one route"));
-    }
-
-    #[test]
-    fn rejects_relative_credential_file() {
-        let scratch = Scratch::new("cfg-cred-rel");
-        let path = write_config(
-            &scratch,
-            "cred.json",
-            &config_str(&route_json().replace("/tmp/dt-dummy/dummy.key", "relative/dummy.key")),
-        );
-        let err = Config::load(&path).unwrap_err();
-        assert!(err.message().contains("absolute"));
-    }
-
-    #[test]
-    fn rejects_endpoint_path_with_query() {
-        let scratch = Scratch::new("cfg-endpoint");
-        let path = write_config(
-            &scratch,
-            "query.json",
-            &config_str(&route_json().replace("/chat/completions", "/chat/completions?x=1")),
-        );
-        let err = Config::load(&path).unwrap_err();
-        assert!(err.message().contains("query"));
-    }
-
-    #[test]
-    fn rejects_userinfo_loopback_bypass() {
-        // A naive prefix check reads 127.0.0.1 from the userinfo; the
-        // parsed host is evil.invalid, so these must be rejected.
-        for base in [
-            "http://127.0.0.1:80@evil.invalid",
-            "http://localhost:80@evil.invalid",
-        ] {
-            let scratch = Scratch::new("cfg-userinfo-bypass");
-            let body = config_str(&route_json().replace("https://api.example.test/v1", base));
-            let path = write_config(&scratch, "bypass.json", &body);
-            let err = Config::load(&path).unwrap_err();
-            assert!(
-                err.message().contains("https://"),
-                "base {base}: {}",
-                err.message()
-            );
-        }
-    }
-
-    #[test]
-    fn rejects_https_with_userinfo() {
-        let scratch = Scratch::new("cfg-https-userinfo");
-        let body = config_str(
-            &route_json().replace("https://api.example.test", "https://user:pass@api.example.test"),
-        );
-        let path = write_config(&scratch, "userinfo.json", &body);
-        let err = Config::load(&path).unwrap_err();
-        assert!(err.message().contains("user info"), "got: {}", err.message());
-        assert!(!err.message().contains("pass"), "error leaked the password: {}", err.message());
-    }
-
-    #[test]
-    fn accepts_ipv6_loopback_http() {
-        let scratch = Scratch::new("cfg-ipv6-loopback");
-        let body = config_str(&route_json().replace("https://api.example.test", "http://[::1]"));
-        let path = write_config(&scratch, "ipv6.json", &body);
-        assert!(Config::load(&path).is_ok());
-    }
-
-    #[test]
-    fn rejects_query_or_fragment_in_base_url() {
-        for (base, word) in [
-            ("https://api.example.test/v1?token=secret", "query"),
-            ("https://api.example.test/v1#secret", "fragment"),
-        ] {
-            let scratch = Scratch::new("cfg-query-fragment");
-            let body = config_str(&route_json().replace("https://api.example.test/v1", base));
-            let path = write_config(&scratch, "qf.json", &body);
-            let err = Config::load(&path).unwrap_err();
-            assert!(err.message().contains(word), "base {base}: {}", err.message());
-            assert!(!err.message().contains("secret"), "error leaked config data: {}", err.message());
-        }
-    }
-
-    #[test]
-    fn accepts_ported_loopback_and_plain_https() {
-        let scratch = Scratch::new("cfg-ports");
-        for base in ["http://127.0.0.1:8787", "https://api.example.test:8443/v1"] {
-            let body = config_str(&route_json().replace("https://api.example.test/v1", base));
-            let path = write_config(&scratch, "ports.json", &body);
-            assert!(Config::load(&path).is_ok(), "base {base}");
-        }
+        assert!(err.message().contains("sensenova"));
     }
 }

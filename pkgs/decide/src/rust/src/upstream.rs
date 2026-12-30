@@ -2,19 +2,6 @@
 // performs one blocking HTTPS request per process against the fixed
 // route, enforces the timeouts and byte caps, and turns a valid upstream
 // answer into the canonical envelope.
-//
-// Four families, named by the route config, with no failover and no
-// dynamic selection (see config::SUPPORTED_FAMILIES):
-//   sensenova, parallel, decision-api   the native state/questions decision
-//                                      APIs: one structured request, and a
-//                                      legacy answer (choice plus raw
-//                                      probabilities, whose selected entry
-//                                      is the confidence) or a canonical one
-//                                      (decision plus confidence).
-//   openai-chat                        chat completions: a criteria system
-//                                      prompt, a user JSON message, and a
-//                                      decision JSON answer (plain, fenced
-//                                      or split across text parts).
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -24,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{json, Map, Value};
 
-use crate::config::{AuthHeader, Config, Route, FAMILY_OPENAI_CHAT};
+use crate::config::{AuthHeader, Config, Route, FAMILY_OPENAI_CHAT, FAMILY_SUBQ};
 use crate::failure::{redact_key, Failure};
 use crate::{DECISION_ALLOW, DECISION_DENY, DECISION_INDETERMINATE};
 
@@ -204,6 +191,11 @@ fn native_request_body(route: &Route, ask: &Ask) -> Value {
     if !route.model.is_empty() {
         body.insert("model".to_string(), Value::String(route.model.clone()));
     }
+    if route.upstream == FAMILY_SUBQ {
+        // SubQ stores request inputs and outputs by default; Auto Mode sends
+        // permission context and keeps it out of upstream storage.
+        body.insert("store".to_string(), Value::Bool(false));
+    }
     body.insert("state".to_string(), ask.state.clone());
     body.insert(
         "questions".to_string(),
@@ -230,6 +222,7 @@ fn chat_request_body(route: &Route, ask: &Ask) -> Value {
     json!({
         "model": route.model,
         "temperature": 0,
+        "stream": false,
         "messages": [
             {"role": "system", "content": chat_system_prompt(route)},
             {"role": "user", "content": chat_user_message(route, ask)},
@@ -255,7 +248,7 @@ fn chat_user_message(route: &Route, ask: &Ask) -> String {
 fn chat_system_prompt(route: &Route) -> String {
     let c = &route.criteria;
     [
-        "You are the decision engine of a permission translator. Classify the request described in the user message into exactly one of four decisions: allow, challenge, deny, or ask.".to_string(),
+        "You are the permission decision engine used by decide. Classify the request described in the user message into exactly one of four decisions: allow, challenge, deny, or ask.".to_string(),
         "Answer with a single strict JSON object and nothing else:".to_string(),
         "{\"decision\": \"<allow|challenge|deny|ask>\", \"confidence\": <number 0..1>, \"justification\": \"<one short sentence>\"}".to_string(),
         "confidence is your raw confidence in the decision: a finite number between 0 and 1.".to_string(),
@@ -376,7 +369,7 @@ fn resolve_model(route: &Route, route_name: &str, supplied: Option<&Value>) -> R
     let Value::String(name) = model else {
         return Err(upstream_error(route_name, "model must be a string"));
     };
-    if !route.model.is_empty() && name != &route.model {
+    if !route.accepts_response_model(name) {
         return Err(upstream_error(route_name, "model mismatch"));
     }
     Ok(name.clone())
@@ -911,6 +904,7 @@ mod tests {
             base_url: url.to_string(),
             endpoint_path: endpoint_path.to_string(),
             model: model.to_string(),
+            model_aliases: Vec::new(),
             credential_file: credential_file.to_string(),
             auth_header: auth,
             criteria: Criteria {
@@ -929,7 +923,7 @@ mod tests {
         let mut routes = std::collections::BTreeMap::new();
         routes.insert("main".to_string(), route);
         Config {
-            default_route: None,
+            default_route: "main".to_string(),
             routes,
         }
     }

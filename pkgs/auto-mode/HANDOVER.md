@@ -36,10 +36,9 @@ This is an incomplete local scaffold. It is not installed, not running, and not 
    - `auto-mode/mode`: `off`, `observe`, `rules`, `auto`, or null to remove the override.
    - `auto-mode/context`: additional string context or null.
 3. Providers:
-   - SenseNova Decision.
-   - Parallel Decisions.
-   - Generic native decision API using the same question schema.
-   - Regular OpenAI-compatible chat completions returning structured JSON.
+   - The plugin is provider-agnostic and invokes the `decide` binary over stdio.
+   - `decide` handles all provider families: SenseNova Decision, Parallel Decisions, SubQ Snap, a generic native decision API using the same question schema, NVIDIA NIM decision and chat models, and OpenAI-compatible chat completions returning structured JSON.
+   - Route definitions live in the decide binary; the plugin selects one route from a dropdown populated by `decide-routes --json`. Credentials live in absolute dotfiles outside the Paseo plugin settings.
 4. Context controls:
    - Static host context and per-agent context.
    - Optional agent metadata.
@@ -95,7 +94,7 @@ Default thresholds in `shared/settings.ts`:
 
 For native decision APIs, threshold the selected option's raw entry in `probabilities`, not the normalized `confidence` field. The normalized confidence can be high even when the raw option probability is not sufficiently high.
 
-## Provider contracts already researched
+## Provider contracts (owned by the decide binary)
 
 ### SenseNova Decision
 
@@ -116,6 +115,17 @@ For native decision APIs, threshold the selected option's raw entry in `probabil
 - Uses the same state/questions/choice schema. No model field is required.
 - A `refusal` answer must become `ask`, not an automatic allow or deny.
 
+### SubQ Snap
+
+- Docs: `https://docs.subq.ai/` (`Decisions API` at `https://docs.subq.ai/endpoints/decisions-api/`).
+- Default base URL: `https://api.subq.ai/v1`.
+- Endpoint: `POST https://api.subq.ai/v1/systemone`.
+- Auth: `Authorization: Bearer <key>`; env `SUBQ_API_KEY`.
+- Default model: `subq-snap-latest` (alias for `subq-snap-1.3`); model is required.
+- Body: the same native state/questions choice schema as SenseNova/Parallel, plus `"store": false` so permission requests are not retained by SubQ (SubQ defaults `store` to true).
+- Response: `model`, `answers.<question>.choice`, `probabilities`, `confidence`, and `usage` (`input_tokens`, `output_tokens: 0`). Choice `confidence` is normalized, not the selected raw probability; Auto Mode thresholds the raw probability from `probabilities`.
+- Limits: 384K-token context, up to 16 images, 2–2,500 choice options; errors use `detail`, including 401 invalid credentials, 402 insufficient credits, 403 model not allowed, 422 validation, 429 rate limit, and 5xx/529 temporary unavailability.
+
 ### Generic decision API
 
 - Same native schema with configurable base URL, endpoint path, model, and auth header.
@@ -130,7 +140,7 @@ For native decision APIs, threshold the selected option's raw entry in `probabil
 - Parse `choices[0].message.content`, including text-part arrays and fenced JSON.
 - Native decision providers return scores rather than written rationales; generate the audit explanation from the selected option, raw probability, margin, and matched rules. Chat providers can supply written justification.
 
-Credential rules already implemented in `server/providers.ts`:
+Provider credential and URL rules are implemented in the decide binary's Rust core:
 
 - Credential file takes precedence over environment variable when configured.
 - File must be absolute after `~` expansion, be a regular file, and on POSIX must not have group/other permission bits.
@@ -176,7 +186,7 @@ The permission hook may allow the preapproval tool's own permission request beca
 | `shared/settings.ts` | Written. Mode/provider/auth schemas, complete default settings, default hard-deny patterns, and `providerConfigFor`. |
 | `shared/contracts.ts` | Written. Audit/result schemas and RPCs: `autoMode.listDecisions`, `autoMode.testProvider`, `autoMode.status`, `autoMode.clearPreapprovals`. |
 | `server/policy.ts` | Written. Shell extraction, stable serialization, request/preapproval fingerprints, regex parsing, matching, redaction, truncation. |
-| `server/providers.ts` | Written but has the type errors listed below. Native and chat adapters, credential loading, URL checks, timeout and JSON parsing. |
+| `server/decide.ts` | Written but has the type errors listed below. Native and chat adapters, credential loading, URL checks, timeout and JSON parsing. |
 | `server/preapproval.ts` | Written. Zod preapproval input schema, native/MCP names, bridge-request matcher, tool description. |
 | `server/engine.ts` | **Missing.** Two full-file write attempts were blocked by Smart Approve. No engine content was saved. |
 | `index.server.ts` | Still the scaffold and imports deleted greeting modules. Must be replaced. |
@@ -204,9 +214,9 @@ It failed with return code 2:
 index.client.tsx(3,32): error TS2307: Cannot find module './client/greeting' or its corresponding type declarations.
 index.server.ts(2,32): error TS2307: Cannot find module './server/greeting' or its corresponding type declarations.
 index.server.ts(3,29): error TS2307: Cannot find module './shared/greeting' or its corresponding type declarations.
-server/providers.ts(101,40): error TS2554: Expected 0 arguments, but got 1.
-server/providers.ts(101,48): error TS2339: Property 'reason' does not exist on type 'AbortSignal'.
-server/providers.ts(104,53): error TS2554: Expected 0 arguments, but got 1.
+server/decide.ts(101,40): error TS2554: Expected 0 arguments, but got 1.
+server/decide.ts(101,48): error TS2339: Property 'reason' does not exist on type 'AbortSignal'.
+server/decide.ts(104,53): error TS2554: Expected 0 arguments, but got 1.
 ```
 
 The provider errors are at:
@@ -271,6 +281,7 @@ Documentation used:
 - `https://raw.githubusercontent.com/getpaseo/paseo/main/plugin-examples/agent-configuration/index.server.ts`
 - `https://raw.githubusercontent.com/getpaseo/paseo/main/plugin-examples/lifecycle-actions/server/inspect.ts`
 - `https://platform.sensenova.ai/docs` (SenseNova Decision / SystemOne endpoint)
+- `https://docs.subq.ai/endpoints/decisions-api/` (SubQ Snap / SystemOne endpoint)
 - `https://github.com/OpenSenseNova/SenseNova-Decision/blob/main/docs/en/api.md`
 - `https://github.com/OpenSenseNova/SenseNova-Decision/blob/main/docs/en/requests.md`
 - `https://docs.parallel.ai/api-reference/decisions/decisions`

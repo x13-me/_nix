@@ -7,24 +7,35 @@ import {
   SettingsAction,
   SettingsInput,
   SettingsSection,
+  SettingsSelect,
 } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import type { z } from "zod";
-import { clearPreapprovalsRpc, listDecisionsRpc, statusRpc, testProviderRpc } from "../shared/contracts";
+import {
+  clearPreapprovalsRpc,
+  decideRoutesRpc,
+  listDecisionsRpc,
+  statusRpc,
+  testDecideRpc,
+} from "../shared/contracts";
 import { DecisionRow } from "./decision-view";
-import { decisionsQueryKey, RECENT_DECISION_LIMIT, statusQueryKey } from "./query-keys";
+import {
+  decideRoutesQueryKey,
+  decisionsQueryKey,
+  RECENT_DECISION_LIMIT,
+  statusQueryKey,
+} from "./query-keys";
 import {
   draftFromSettings,
   parseSettingsDraft,
-  providerConfigKey,
   type SettingsDraft,
 } from "./settings-draft";
-import { errorMessage, providerLabel, transportLabel } from "./text";
+import { errorMessage, upstreamLabel } from "./text";
 import { useAutoModeSettings, type AutoModeSettingsState } from "./use-auto-mode-settings";
 
-type ProviderTestResult = z.output<(typeof testProviderRpc)["output"]>;
+type DecideTestResult = z.output<(typeof testDecideRpc)["output"]>;
 type LoadedSettings = Extract<AutoModeSettingsState, { revision: string }>;
 
 export function AutoModeSettingsScreen({ theme, host, layout }: PluginSurfaceProps) {
@@ -91,7 +102,8 @@ function AutoModeSettingsEditor({ settings, theme, layout, onReload }: AutoModeS
 
   const readStatus = useRpc(statusRpc);
   const readDecisions = useRpc(listDecisionsRpc);
-  const runProviderTest = useRpc(testProviderRpc);
+  const readDecideRoutes = useRpc(decideRoutesRpc);
+  const runDecideTest = useRpc(testDecideRpc);
   const runClearPreapprovals = useRpc(clearPreapprovalsRpc);
 
   const statusQuery = useQuery({
@@ -104,7 +116,12 @@ function AutoModeSettingsEditor({ settings, theme, layout, onReload }: AutoModeS
     queryFn: () => readDecisions({ limit: RECENT_DECISION_LIMIT }),
     retry: false,
   });
-  const providerTest = useMutation({ mutationFn: () => runProviderTest({}) });
+  const decideRoutesQuery = useQuery({
+    queryKey: decideRoutesQueryKey(settings.revision),
+    queryFn: () => readDecideRoutes({}),
+    retry: false,
+  });
+  const decideTest = useMutation({ mutationFn: () => runDecideTest({}) });
   const clearPreapprovals = useMutation({
     mutationFn: () => runClearPreapprovals({}),
     onSuccess: () => {
@@ -144,8 +161,6 @@ function AutoModeSettingsEditor({ settings, theme, layout, onReload }: AutoModeS
     });
   }
 
-  const activeProviderDraft = draft.providers[providerConfigKey(draft.activeProvider)];
-
   const onSave = (): void => {
     const parsed = parseSettingsDraft(draft);
     if (!parsed.ok) {
@@ -160,6 +175,24 @@ function AutoModeSettingsEditor({ settings, theme, layout, onReload }: AutoModeS
     void statusQuery.refetch();
     void decisionsQuery.refetch();
   };
+
+  const routeOptions = useMemo(() => {
+    const routes = decideRoutesQuery.data?.ok === true ? decideRoutesQuery.data.routes : [];
+    const options = routes.map((route) => ({
+      label: route.model.length > 0 ? `${route.name} · ${route.model}` : route.name,
+      value: route.name,
+    }));
+    if (!options.some((option) => option.value === draft.decide.route)) {
+      options.unshift({ label: draft.decide.route, value: draft.decide.route });
+    }
+    return options;
+  }, [decideRoutesQuery.data, draft.decide.route]);
+
+  const routeError = decideRoutesQuery.isError
+    ? errorMessage(decideRoutesQuery.error)
+    : decideRoutesQuery.data?.ok === false
+      ? decideRoutesQuery.data.error
+      : null;
 
   return (
     <ScrollView
@@ -178,35 +211,34 @@ function AutoModeSettingsEditor({ settings, theme, layout, onReload }: AutoModeS
 
       <SettingsSection
         title="Provider"
-        info="The provider, transport, model, translator command, config path and route are seeded by Nix. Credentials stay with the decide binary, not in Paseo."
+        info="Routes are built into the decide binary; select the route used for classifications. Use Test decide to check the saved route."
       >
-        <View style={styles.statusList}>
-          <StatusLine theme={theme} label="Active provider" value={providerLabel(draft.activeProvider)} />
-          <StatusLine theme={theme} label="Transport" value={transportLabel(activeProviderDraft.transport)} />
-          <StatusLine
-            theme={theme}
-            label="Model"
-            value={activeProviderDraft.model.length > 0 ? activeProviderDraft.model : "none"}
-          />
-        </View>
-        <SettingsAction
-          label="Test provider"
-          hint="Sends one test decision request using the saved configuration."
-          actionLabel={providerTest.isPending ? "Testing" : "Test provider"}
-          disabled={providerTest.isPending}
-          onPress={() => providerTest.mutate()}
+        <SettingsSelect
+          label="Route"
+          hint="Decide route used for classifications. The list comes from the saved decide binary."
+          error={routeError}
+          value={draft.decide.route}
+          options={routeOptions}
+          onValueChange={(route) => setField("decide", { ...draft.decide, route })}
         />
-        {providerTest.data !== undefined && <ProviderTestResultPanel theme={theme} result={providerTest.data} />}
-        {providerTest.isError && <Text style={styles.error}>{errorMessage(providerTest.error)}</Text>}
+        <SettingsAction
+          label="Test decide"
+          hint="Sends one test decision request using the saved configuration."
+          actionLabel={decideTest.isPending ? "Testing" : "Test decide"}
+          disabled={decideTest.isPending}
+          onPress={() => decideTest.mutate()}
+        />
+        {decideTest.data !== undefined && <DecideTestResultPanel theme={theme} result={decideTest.data} />}
+        {decideTest.isError && <Text style={styles.error}>{errorMessage(decideTest.error)}</Text>}
       </SettingsSection>
 
       <SettingsSection
         title="Scores"
-        info="Confidence thresholds and margin applied to provider classifications."
+        info="Confidence thresholds and margin applied to decide classifications."
       >
         <SettingsInput
           label="Allow threshold"
-          hint="Minimum provider confidence to allow a request, from 0.5 to 1."
+          hint="Minimum confidence to allow a request, from 0.5 to 1."
           error={formErrors.allowThreshold ?? null}
           initialValue={draft.allowThreshold}
           onChangeText={(text) => setField("allowThreshold", text)}
@@ -214,7 +246,7 @@ function AutoModeSettingsEditor({ settings, theme, layout, onReload }: AutoModeS
         />
         <SettingsInput
           label="Deny threshold"
-          hint="Provider confidence at or above which a request is denied, from 0.5 to 1."
+          hint="Confidence at or above which a request is denied, from 0.5 to 1."
           error={formErrors.denyThreshold ?? null}
           initialValue={draft.denyThreshold}
           onChangeText={(text) => setField("denyThreshold", text)}
@@ -222,7 +254,7 @@ function AutoModeSettingsEditor({ settings, theme, layout, onReload }: AutoModeS
         />
         <SettingsInput
           label="Challenge threshold"
-          hint="Provider confidence at or above which the agent is challenged to revise, from 0.5 to 1."
+          hint="Confidence at or above which the agent is challenged to revise, from 0.5 to 1."
           error={formErrors.challengeThreshold ?? null}
           initialValue={draft.challengeThreshold}
           onChangeText={(text) => setField("challengeThreshold", text)}
@@ -317,7 +349,7 @@ function AutoModeSettingsEditor({ settings, theme, layout, onReload }: AutoModeS
   );
 }
 
-function ProviderTestResultPanel({ theme, result }: { theme: PluginTheme; result: ProviderTestResult }) {
+function DecideTestResultPanel({ theme, result }: { theme: PluginTheme; result: DecideTestResult }) {
   const base = theme.fontSize?.base ?? 14;
   const small = theme.fontSize?.sm ?? 12;
   return (
@@ -338,19 +370,16 @@ function ProviderTestResultPanel({ theme, result }: { theme: PluginTheme; result
           fontWeight: "600",
         }}
       >
-        {result.ok ? "Provider test succeeded" : "Provider test failed"}
+        {result.ok ? "Decide test succeeded" : "Decide test failed"}
       </Text>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: small }}>{result.message}</Text>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: small }}>
-        {providerLabel(result.provider)}
+        {upstreamLabel(result.upstream ?? "decide")}
         {result.model.length > 0 ? ` · ${result.model}` : ""} · {result.latencyMs} ms
       </Text>
-      {(result.route !== null || result.upstream !== null) && (
+      {result.route !== null && (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: small }}>
-          {[
-            result.route !== null ? `Route: ${result.route}` : null,
-            result.upstream !== null ? `Upstream: ${result.upstream}` : null,
-          ].filter((part): part is string => part !== null).join(" · ")}
+          Route: {result.route}
         </Text>
       )}
       {result.decision !== null && (

@@ -11,7 +11,7 @@ import {
   decisionIsExpanded,
   isCollapsibleDecision,
 } from "./decision-card";
-import { formatTimestamp, modeLabel, providerLabel } from "./text";
+import { formatTimestamp, modeLabel } from "./text";
 
 export type AuditEntry = z.output<typeof auditEntrySchema>;
 export type AuditOutcome = z.output<typeof outcomeSchema>;
@@ -27,7 +27,7 @@ const OUTCOMES: Record<AuditOutcome, OutcomePresentation> = {
   challenged: { label: "Challenged", tone: "warning" },
   pending: { label: "Left pending", tone: "muted" },
   observed: { label: "Observed", tone: "accent" },
-  error: { label: "Provider error", tone: "danger" },
+  error: { label: "Decide error", tone: "danger" },
 };
 
 export function outcomeColor(theme: PluginTheme, outcome: AuditOutcome): string {
@@ -93,9 +93,8 @@ export function AutoModeDecisionTimelineItem({ theme, item, timestamp }: PluginT
   const expanded = decisionIsExpanded(entry.outcome, observedExpanded);
 
   const details: string[] = [`Source: ${entry.source}`];
-  if (entry.provider !== null) {
-    const model = entry.model !== null && entry.model.length > 0 ? ` · Model: ${entry.model}` : "";
-    details.push(`Provider: ${providerLabel(entry.provider)}${model}`);
+  if (entry.model !== null && entry.model.length > 0) {
+    details.push(`Model: ${entry.model}`);
   }
   const transport: string[] = [];
   if (entry.route !== null) transport.push(`Route: ${entry.route}`);

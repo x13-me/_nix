@@ -3,14 +3,14 @@ import type { PaseoApi } from "@getpaseo/client";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import test from "node:test";
 import contribute from "../index.server";
-import { testProviderRpc } from "../shared/contracts";
-import { inFlightStdioChildrenSnapshot, resetStdioTeardownForTests } from "../server/providers";
+import { decideRoutesRpc, testDecideRpc } from "../shared/contracts";
+import { inFlightStdioChildrenSnapshot, resetStdioTeardownForTests } from "../server/decide";
 import type { AutoModeSettings } from "../shared/settings";
 import {
-  createTranslator,
-  stdioSettings,
-  TRANSLATOR_MODEL,
-  TRANSLATOR_UPSTREAM,
+  createDecide,
+  decideSettings,
+  DECIDE_MODEL,
+  DECIDE_UPSTREAM,
 } from "./helpers";
 
 type RpcHandler = (input: unknown, context: unknown) => Promise<unknown>;
@@ -37,9 +37,9 @@ function pluginHarness(values: AutoModeSettings): {
   return { server, handlers };
 }
 
-test("the provider-test RPC drives a stdio translator end to end and refuses after cleanup", { timeout: 30000 }, async t => {
-  const fixture = await createTranslator();
-  const { server, handlers } = pluginHarness(stdioSettings(fixture.path, "allow"));
+test("the decide-routes RPC lists the binary's hard-coded routes", { timeout: 30000 }, async t => {
+  const fixture = await createDecide();
+  const { server, handlers } = pluginHarness(decideSettings(fixture.path, "allow"));
   const cleanup = contribute(server);
   t.after(async () => {
     await cleanup();
@@ -47,18 +47,41 @@ test("the provider-test RPC drives a stdio translator end to end and refuses aft
     await fixture.remove();
   });
 
-  const testProvider = handlers.get(testProviderRpc.name);
-  assert.ok(testProvider !== undefined);
+  const decideRoutes = handlers.get(decideRoutesRpc.name);
+  assert.ok(decideRoutes !== undefined);
   const paseo = {} as unknown as PaseoApi;
 
-  const first = testProviderRpc.output.safeParse(await testProvider({}, { paseo }));
+  const result = decideRoutesRpc.output.safeParse(await decideRoutes({}, { paseo }));
+  assert.equal(result.success, true);
+  if (!result.success) return;
+  assert.equal(result.data.ok, true);
+  assert.equal(result.data.defaultRoute, "allow");
+  assert.deepEqual(result.data.routes.map(route => route.name), ["allow", "refusal"]);
+  assert.equal(result.data.routes[0]?.model, DECIDE_MODEL);
+  assert.equal(result.data.routes[0]?.upstream, DECIDE_UPSTREAM);
+});
+
+test("the decide-test RPC drives a stdio decide end to end and refuses after cleanup", { timeout: 30000 }, async t => {
+  const fixture = await createDecide();
+  const { server, handlers } = pluginHarness(decideSettings(fixture.path, "allow"));
+  const cleanup = contribute(server);
+  t.after(async () => {
+    await cleanup();
+    resetStdioTeardownForTests();
+    await fixture.remove();
+  });
+
+  const testDecide = handlers.get(testDecideRpc.name);
+  assert.ok(testDecide !== undefined);
+  const paseo = {} as unknown as PaseoApi;
+
+  const first = testDecideRpc.output.safeParse(await testDecide({}, { paseo }));
   assert.equal(first.success, true);
   if (!first.success) return;
   assert.equal(first.data.ok, true);
-  assert.equal(first.data.provider, "decision-api");
-  assert.equal(first.data.model, TRANSLATOR_MODEL);
+  assert.equal(first.data.model, DECIDE_MODEL);
   assert.equal(first.data.route, "allow");
-  assert.equal(first.data.upstream, TRANSLATOR_UPSTREAM);
+  assert.equal(first.data.upstream, DECIDE_UPSTREAM);
   assert.equal(first.data.decision, "allow");
   assert.equal(first.data.confidence, 0.92);
   assert.ok(first.data.latencyMs >= 0);
@@ -66,11 +89,11 @@ test("the provider-test RPC drives a stdio translator end to end and refuses aft
 
   await cleanup();
 
-  const second = testProviderRpc.output.safeParse(await testProvider({}, { paseo }));
+  const second = testDecideRpc.output.safeParse(await testDecide({}, { paseo }));
   assert.equal(second.success, true);
   if (!second.success) return;
   assert.equal(second.data.ok, false);
-  assert.equal(second.data.message, "Provider test failed.");
+  assert.equal(second.data.message, "Decide test failed.");
   assert.match(second.data.justification, /shutting down/);
   assert.equal(second.data.route, null);
   assert.equal(second.data.upstream, null);

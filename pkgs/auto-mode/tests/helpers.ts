@@ -11,48 +11,58 @@ import type { PluginHookAgent, PluginHookContext } from "@getpaseo/plugin/server
 import {
   DEFAULT_SETTINGS,
   type AutoModeSettings,
-  type StdioProviderConfig,
 } from "../shared/settings";
-import type { ClassifierResult } from "../server/providers";
+import type { ClassifierResult } from "../server/decide";
 
-export const TRANSLATOR_UPSTREAM = "stdio-test-upstream";
-export const TRANSLATOR_MODEL = "stdio-test-model";
+export const DECIDE_UPSTREAM = "decide-test-upstream";
+export const DECIDE_MODEL = "decide-test-model";
 
 /**
- * A stand-in decision translator: it records its pid, argv, environment, and exact stdin to the
- * --config path, then answers per route. Routes starting with a known name select the behavior,
- * so metacharacter-laden routes still classify.
+ * A stand-in decide binary: it records its pid, argv, environment, and exact stdin next to
+ * itself (record.json), then answers per route. It is installed as the multi-call trio
+ * decide/decide-stdio/decide-routes, so the plugin resolves the sibling applet. Routes
+ * starting with a known name select the behavior, so metacharacter-laden routes still
+ * classify.
  */
-const TRANSLATOR_SOURCE = `
+const DECIDE_SOURCE = `
 const fs = require("node:fs");
+const path = require("node:path");
 function argValue(flag) {
   const index = process.argv.indexOf(flag);
   return index >= 0 ? process.argv[index + 1] : null;
 }
-const configPath = argValue("--config");
 const route = argValue("--route") || "";
+if (path.basename(process.argv[1]) === "decide-routes") {
+  process.stdout.write(JSON.stringify({
+    defaultRoute: "allow",
+    routes: [
+      { name: "allow", upstream: "${DECIDE_UPSTREAM}", model: "${DECIDE_MODEL}" },
+      { name: "refusal", upstream: "${DECIDE_UPSTREAM}", model: "${DECIDE_MODEL}" },
+    ],
+  }), () => process.exit(0));
+} else {
 let input = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => { input += chunk; });
 process.stdin.on("end", () => {
-  if (configPath !== null) {
-    fs.writeFileSync(configPath, JSON.stringify({
-      pid: process.pid,
-      argv: process.argv.slice(2),
-      env: process.env,
-      stdin: input,
-    }));
-  }
+  const recordPath = path.join(path.dirname(process.argv[1]), "record.json");
+  fs.writeFileSync(recordPath, JSON.stringify({
+    pid: process.pid,
+    argv: process.argv.slice(2),
+    env: process.env,
+    stdin: input,
+  }));
   respond(route);
 });
+}
 function emit(value) {
   process.stdout.write(JSON.stringify(value), () => process.exit(0));
 }
 function envelope(result) {
   return {
     route: route,
-    upstream: "${TRANSLATOR_UPSTREAM}",
-    model: "${TRANSLATOR_MODEL}",
+    upstream: "${DECIDE_UPSTREAM}",
+    model: "${DECIDE_MODEL}",
     ...result,
   };
 }
@@ -62,7 +72,7 @@ function allowResult() {
     confidence: 0.92,
     margin: 0.89,
     probabilities: { allow: 0.92, deny: 0.03, ask: 0.03, challenge: 0.02 },
-    justification: "Translator allow.",
+    justification: "Decide allow.",
     refusal: false,
   };
 }
@@ -72,7 +82,7 @@ function refusalResult() {
     confidence: 0,
     margin: null,
     probabilities: null,
-    justification: "Translator refused.",
+    justification: "Decide refused.",
     refusal: true,
   };
 }
@@ -95,8 +105,8 @@ function respond(route) {
     const target = Number(route.slice("stdout-limit-".length));
     const build = (justification) => JSON.stringify({
       route: route,
-      upstream: "${TRANSLATOR_UPSTREAM}",
-      model: "${TRANSLATOR_MODEL}",
+      upstream: "${DECIDE_UPSTREAM}",
+      model: "${DECIDE_MODEL}",
       ...allowResult(),
       justification: justification,
     });
@@ -113,7 +123,7 @@ function respond(route) {
     return;
   }
   if (route.startsWith("exit-code")) {
-    process.stderr.write("translator exploded\\n", () => process.exit(3));
+    process.stderr.write("decide exploded\\n", () => process.exit(3));
     return;
   }
   if (route.startsWith("bad-json")) {
@@ -127,8 +137,8 @@ function respond(route) {
   if (route.startsWith("route-mismatch")) {
     process.stdout.write(JSON.stringify({
       route: "wrong-route",
-      upstream: "${TRANSLATOR_UPSTREAM}",
-      model: "${TRANSLATOR_MODEL}",
+      upstream: "${DECIDE_UPSTREAM}",
+      model: "${DECIDE_MODEL}",
       ...allowResult(),
     }), () => process.exit(0));
     return;
@@ -136,7 +146,7 @@ function respond(route) {
   if (route.startsWith("model-mismatch")) {
     process.stdout.write(JSON.stringify({
       route: route,
-      upstream: "${TRANSLATOR_UPSTREAM}",
+      upstream: "${DECIDE_UPSTREAM}",
       model: "wrong-model",
       ...allowResult(),
     }), () => process.exit(0));
@@ -174,47 +184,42 @@ function respond(route) {
 }
 `;
 
-/** Writes the translator as an executable with a shebang pointing at this Node binary. */
-export async function createTranslator(): Promise<{
+/** Writes the decide binary as an executable with a shebang pointing at this Node binary. */
+export async function createDecide(): Promise<{
   path: string;
   remove(): Promise<void>;
 }> {
-  const directory = await mkdtemp(path.join(tmpdir(), "auto-mode-translator-"));
-  const file = path.join(directory, "decision-translator");
-  await writeFile(file, `#!${process.execPath}\n${TRANSLATOR_SOURCE}`, { mode: 0o755 });
+  const directory = await mkdtemp(path.join(tmpdir(), "auto-mode-decide-"));
+  const file = path.join(directory, "decide");
+  const source = `#!${process.execPath}\n${DECIDE_SOURCE}`;
+  for (const name of ["decide", "decide-stdio", "decide-routes"]) {
+    await writeFile(path.join(directory, name), source, { mode: 0o755 });
+  }
   return {
     path: file,
     remove: async () => {
-      await unlink(file);
+      await unlink(path.join(directory, "record.json")).catch(() => {});
+      for (const name of ["decide", "decide-stdio", "decide-routes"]) {
+        await unlink(path.join(directory, name));
+      }
       await rmdir(directory);
     },
   };
 }
 
-export function stdioProviderConfig(
+export function decideSettings(
   command: string,
   route: string,
-  configPath = "",
-  model = "",
-): StdioProviderConfig {
-  return { transport: "stdio", command, configPath, route, model };
-}
-
-export function stdioSettings(
-  command: string,
-  route: string,
-  configPath = "",
-  model = "",
 ): AutoModeSettings {
   return {
     ...DEFAULT_SETTINGS,
     mode: "auto",
-    activeProvider: "decision-api",
-    providers: {
-      ...DEFAULT_SETTINGS.providers,
-      decisionApi: stdioProviderConfig(command, route, configPath, model),
-    },
+    decide: { command, route },
   };
+}
+
+export function decideRecordPath(command: string): string {
+  return path.join(path.dirname(command), "record.json");
 }
 
 export function makeAgent(overrides: Partial<PluginHookAgent> = {}): PluginHookAgent {
@@ -250,7 +255,6 @@ export function makeSettings(
   return {
     ...DEFAULT_SETTINGS,
     mode: "auto",
-    activeProvider: "openai-chat",
     appendAuditTimeline: false,
     ...overrides,
   };
@@ -265,7 +269,6 @@ export function classifierResult(
     margin: null,
     probabilities: null,
     justification: "Allowed by the test classifier.",
-    provider: "openai-chat",
     model: "test-model",
     ...overrides,
   };

@@ -14,3 +14,7 @@ export function statusQueryKey(hostId: string) {
 export function decisionsQueryKey(hostId: string) {
   return ["auto-mode", hostId, "decisions", RECENT_DECISION_LIMIT] as const;
 }
+
+export function decideRoutesQueryKey(revision: string) {
+  return ["auto-mode", revision, "decide-routes"] as const;
+}

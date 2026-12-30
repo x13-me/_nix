@@ -6,7 +6,7 @@ import {
   MCP_SERVER_NAME,
   NATIVE_PREAPPROVAL_TOOL,
 } from "../server/preapproval";
-import type { ClassifierRequest } from "../server/providers";
+import type { ClassifierRequest } from "../server/decide";
 import {
   classifierResult,
   makeAgent,

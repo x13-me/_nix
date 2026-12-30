@@ -77,8 +77,7 @@ fn take_cstr(ptr: *const u8, len: u64) -> String {
 
 /// Parses the decide --bool confidence threshold. Empty means the --json
 /// or stdio shape (no threshold); anything else must be a finite number
-/// 0..=1 or the turn dies as a local usage error before any config load
-/// or network work.
+/// 0..=1 or the turn dies as a local usage error before any network work.
 fn parse_threshold(text: &str) -> Result<Option<f64>, Failure> {
     if text.is_empty() {
         return Ok(None);
@@ -97,13 +96,10 @@ fn parse_threshold(text: &str) -> Result<Option<f64>, Failure> {
 /// Runs one whole decision turn. mode 0 = decide (query on the command
 /// line), mode 1 = stdio (request read from stdin to EOF, hard-capped).
 /// The threshold is already parsed; the envelope judges it.
-fn run_turn(config_path: &str, route: &str, mode: u32, query: &str) -> Result<Envelope, Failure> {
-    let config = Config::load(config_path)?;
+fn run_turn(route: &str, mode: u32, query: &str) -> Result<Envelope, Failure> {
+    let config = Config::builtin();
     let resolved_route = if route.is_empty() {
-        config
-            .default_route
-            .clone()
-            .ok_or_else(|| Failure::local("no route given and the config has no defaultRoute"))?
+        config.default_route.clone()
     } else {
         route.to_string()
     };
@@ -151,19 +147,19 @@ fn read_stdio_ask() -> Result<Ask, Failure> {
     upstream::parse_stdio_request(&text)
 }
 
-/// The layered help. kind 0 = global, 1 = decide, 2 = stdio.
-fn help_text(kind: u32) -> &'static str {
+fn help_text(kind: &str) -> &'static str {
     match kind {
-        1 => DECIDE_HELP,
-        2 => STDIO_HELP,
-        _ => TOP_HELP,
+        "stdio" => STDIO_HELP,
+        "routes" => ROUTES_HELP,
+        _ => DECIDE_HELP,
     }
 }
 
 #[no_mangle]
-pub extern "C" fn translator_help(kind: u32) -> i32 {
+pub extern "C" fn translator_help(kind: *const u8, len: u64) -> i32 {
     let rc = catch_unwind(AssertUnwindSafe(|| {
-        let text = help_text(kind);
+        let name = take_cstr(kind, len);
+        let text = help_text(&name);
         use std::io::Write;
         let mut out = std::io::stdout().lock();
         let _ = out.write_all(text.as_bytes());
@@ -177,25 +173,46 @@ pub extern "C" fn translator_help(kind: u32) -> i32 {
 }
 
 #[no_mangle]
-pub extern "C" fn translator_default_route(config: *const u8, len: u64) -> i32 {
+pub extern "C" fn translator_default_route() -> i32 {
     let rc = catch_unwind(AssertUnwindSafe(|| {
-        let path = take_cstr(config, len);
-        let loaded = Config::load(&path);
-        match loaded {
-            Ok(cfg) => {
-                let default = cfg.default_route.clone();
-                let mut slot = stage();
-                slot.has_default = default.is_some();
-                slot.text = default.unwrap_or_default();
-                slot.status = crate::STATUS_OK;
-                slot.decision = 0;
-                crate::STATUS_OK as i32
-            }
-            Err(failure) => stage_failure(&failure),
-        }
+        let cfg = Config::builtin();
+        let mut slot = stage();
+        slot.has_default = !cfg.default_route.is_empty();
+        slot.text = cfg.default_route;
+        slot.status = crate::STATUS_OK;
+        slot.decision = 0;
+        crate::STATUS_OK as i32
     }));
     rc.unwrap_or_else(|_| stage_outcome(
-        "internal error while reading the config".to_string(),
+        "internal error while reading the built-in routes".to_string(),
+        crate::STATUS_LOCAL,
+    ))
+}
+
+#[no_mangle]
+pub extern "C" fn translator_routes() -> i32 {
+    let rc = catch_unwind(AssertUnwindSafe(|| {
+        let cfg = Config::builtin();
+        let routes: Vec<Value> = cfg
+            .routes
+            .iter()
+            .map(|(name, route)| {
+                serde_json::json!({
+                    "name": name,
+                    "upstream": route.upstream,
+                    "model": route.model,
+                })
+            })
+            .collect();
+        let text = serde_json::json!({
+            "defaultRoute": cfg.default_route,
+            "routes": routes,
+        })
+        .to_string();
+        stage_outcome(text, crate::STATUS_OK)
+    }));
+    rc.unwrap_or_else(|_| stage_outcome(
+        "internal error while listing routes".to_string(),
         crate::STATUS_LOCAL,
     ))
 }
@@ -208,8 +225,6 @@ pub extern "C" fn translator_has_default() -> i32 {
 
 #[no_mangle]
 pub extern "C" fn translator_run(
-    config: *const u8,
-    config_len: u64,
     route: *const u8,
     route_len: u64,
     mode: u32,
@@ -219,17 +234,14 @@ pub extern "C" fn translator_run(
     threshold_len: u64,
 ) -> i32 {
     let rc = catch_unwind(AssertUnwindSafe(|| {
-        let config_path = take_cstr(config, config_len);
         let route_name = take_cstr(route, route_len);
         let query = take_cstr(query, query_len);
         let threshold = take_cstr(threshold, threshold_len);
-        // The threshold is judged before any config load or network work:
-        // a bad one is a usage error, never an upstream event.
         let floor = match parse_threshold(&threshold) {
             Ok(floor) => floor,
             Err(failure) => return stage_failure(&failure),
         };
-        match run_turn(&config_path, &route_name, mode, &query) {
+        match run_turn(&route_name, mode, &query) {
             Ok(envelope) => stage_success(&envelope, floor),
             Err(failure) => stage_failure(&failure),
         }
@@ -267,49 +279,14 @@ pub extern "C" fn translator_decision() -> u32 {
     rc.unwrap_or(crate::DECISION_INDETERMINATE)
 }
 
-const TOP_HELP: &str = r#"decide 0.1.0 -- a stateless permission decision translator
-
-Usage:
-  decide --config <absolute-path> decide [--route <name>] (--json <query> | --bool <confidence> <query>)
-  decide --config <absolute-path> stdio --route <name>
-  decide --help
-  decide --config <absolute-path> decide --help
-  decide --config <absolute-path> stdio --help
-
-Subcommands:
-  decide   Ask one question from the command line; print the canonical
-           envelope (--json) or exit with just the decision (--bool).
-  stdio    Read one JSON request from stdin, print one envelope, exit.
-
-Routes:
-  The route is explicit (--route <name>) or the config's defaultRoute.
-  There is no first-route or dynamic selection and no failover: one
-  process talks to exactly one configured route or fails. Every route
-  names one upstream family: sensenova, parallel, decision-api or
-  openai-chat.
-
-Exit codes:
-  0   success; decide --bool: allow at or above the confidence threshold
-  1   decide --bool: deny
-  2   decide --bool: ask, challenge, refusal, or allow below the threshold
-  3   local error: usage, config, route, credential or transport
-  4   upstream error: timeout, HTTP error or invalid response
-
-Examples:
-  decide --config /etc/decide/routes.json decide --bool 0.8 "run: rm -rf /tmp/dt-cache"
-  decide --config /etc/decide/routes.json decide --route strict --json "run: nix build .#app"
-  printf '%s' '{"state":{"tool":"bash","command":"ls -la"},"instructions":"decide","timeoutMs":20000}' \
-    | decide --config /etc/decide/routes.json stdio --route main
-"#;
-
 const DECIDE_HELP: &str = r#"decide -- ask one decision question
 
 Usage:
-  decide --config <absolute-path> decide [--route <name>] --json <query>
-  decide --config <absolute-path> decide [--route <name>] --bool <confidence> <query>
+  decide [--route <name>] --json <query>
+  decide [--route <name>] --bool <confidence> <query>
 
   <query>        the permission request text, as one argument (quote it)
-  --route        explicit route name; without it the config's defaultRoute is used
+  --route        explicit route name; without it the built-in default route is used
   <confidence>   --bool's required confidence threshold: a finite number
                  0..1, for example 0.8. There is no default threshold and
                  no --min-confidence; --json and --bool are mutually
@@ -323,16 +300,37 @@ stderr with exit 3 (local) or 4 (upstream).
   0 allow, 1 deny, 2 ask, challenge, refusal, or an allow whose confidence
   is below the threshold; 3 local error, 4 upstream error.
 
+Companion names (symlinks to this binary):
+  decide-stdio --route <name>   one JSON request on stdin, one envelope out
+  decide-routes --json          print the built-in route table as JSON
+
+Routes:
+  Route definitions are built into this binary. The selected route is
+  explicit (--route <name>) or the built-in default (sensenova). There is
+  no first-route or dynamic selection and no failover: one process talks
+  to exactly one route or fails. Upstream families: sensenova, parallel,
+  subq, decision-api, openai-chat and nim.
+
+Exit codes:
+  0   success; decide --bool: allow at or above the confidence threshold
+  1   decide --bool: deny
+  2   decide --bool: ask, challenge, refusal, or allow below the threshold
+  3   local error: usage, route, credential or transport
+  4   upstream error: timeout, HTTP error or invalid response
+
 Examples:
-  decide --config /etc/decide/routes.json decide --bool 0.8 "run: git push origin main"
-  decide --config /etc/decide/routes.json decide --route strict --json "run: cargo test"
-  decide --config /etc/decide/routes.json decide --json "read: ~/.ssh/id_ed25519"
+  decide --bool 0.8 "run: git push origin main"
+  decide --route subq --json "run: cargo test"
+  decide --json "read: ~/.ssh/id_ed25519"
+  printf '%s' '{"state":{"tool":"bash","command":"ls -la"},"instructions":"decide","timeoutMs":20000}' \
+    | decide-stdio --route sensenova
+  decide-routes --json
 "#;
 
-const STDIO_HELP: &str = r#"stdio -- one JSON request per process
+const STDIO_HELP: &str = r#"decide-stdio -- one JSON request per process
 
 Usage:
-  decide --config <absolute-path> stdio --route <name>
+  decide-stdio --route <name>
 
 Reads exactly one JSON request from stdin, to EOF (hard cap 8 MiB):
   {"state": <any JSON>, "instructions": <string>, "timeoutMs": <integer>}
@@ -345,7 +343,7 @@ Writes one canonical envelope to stdout and exits 0 for every valid answer
 with exit 3 (local) or 4 (upstream).
 
 The canonical envelope:
-  {"route":"main","upstream":"sensenova","model":"sensenova-decision",
+  {"route":"sensenova","upstream":"sensenova","model":"sensenova-decision",
    "decision":"allow","confidence":0.98,"margin":0.96,
    "probabilities":{"allow":0.98,"ask":0.02},
    "justification":"a read-only listing","refusal":false}
@@ -367,7 +365,20 @@ The canonical envelope:
 
 Example:
   printf '%s' '{"state":{"tool":"bash","command":"ls -la"},"instructions":"decide this","timeoutMs":20000}' \
-    | decide --config /etc/decide/routes.json stdio --route main
+    | decide-stdio --route sensenova
+"#;
+
+const ROUTES_HELP: &str = r#"decide-routes -- list the built-in routes
+
+Usage:
+  decide-routes --json
+
+Prints one JSON object on stdout:
+  {"defaultRoute":"sensenova",
+   "routes":[{"name":"sensenova","upstream":"sensenova","model":"sensenova-decision"}, ...]}
+
+Route definitions live in the binary. The plugin uses this listing to
+populate its route dropdown; every route name is valid for --route.
 "#;
 
 #[cfg(test)]

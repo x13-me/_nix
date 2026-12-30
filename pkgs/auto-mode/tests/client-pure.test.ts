@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   clearPreapprovalsRpc,
+  decideRoutesRpc,
   listDecisionsRpc,
   statusRpc,
-  testProviderRpc,
+  testDecideRpc,
 } from "../shared/contracts";
 import {
   DEFAULT_SETTINGS,
-  defaultHttpProviderConfig,
   sshHostnameSchema,
   type AutoModeSettings,
 } from "../shared/settings";
@@ -22,7 +22,7 @@ import {
 } from "../client/decision-card";
 import { POPOVER_ROOT_STYLE, shouldShowPopoverTitle } from "../client/popover-layout";
 import { draftFromSettings, parseSettingsDraft } from "../client/settings-draft";
-import { formatTimestamp, transportLabel } from "../client/text";
+import { formatTimestamp } from "../client/text";
 
 const agent = {
   background: false,
@@ -51,14 +51,14 @@ test("effective mode honors overrides and background-off defaults", () => {
   );
 });
 
-test("settings drafts preserve all provider configs and reject invalid numbers", () => {
+test("settings drafts preserve the decide config and reject invalid numbers", () => {
   const draft = draftFromSettings(DEFAULT_SETTINGS);
-  draft.providers.parallel.model = "parallel-test-model";
+  draft.allowThreshold = "0.95";
   const parsed = parseSettingsDraft(draft);
   assert.equal(parsed.ok, true);
   if (parsed.ok) {
-    assert.equal(parsed.values.providers.parallel.model, "parallel-test-model");
-    assert.equal(parsed.values.providers.sensenova.model, DEFAULT_SETTINGS.providers.sensenova.model);
+    assert.equal(parsed.values.allowThreshold, 0.95);
+    assert.deepEqual(parsed.values.decide, DEFAULT_SETTINGS.decide);
   }
 
   const invalid = draftFromSettings(DEFAULT_SETTINGS);
@@ -68,131 +68,35 @@ test("settings drafts preserve all provider configs and reject invalid numbers",
   if (!invalidResult.ok) assert.ok(invalidResult.errors.allowThreshold);
 });
 
-test("settings schema rejects an invalid inactive provider config", () => {
-  const draft = draftFromSettings(DEFAULT_SETTINGS);
-  draft.providers.parallel.baseUrl = "";
-  const result = parseSettingsDraft(draft);
-  assert.equal(result.ok, false);
-  if (!result.ok) assert.match(result.errors.document ?? "", /schema check/);
-});
-
-function stdioSettingsDocument(): AutoModeSettings {
+function decideSettingsDocument(): AutoModeSettings {
   return {
     ...DEFAULT_SETTINGS,
-    providers: {
-      ...DEFAULT_SETTINGS.providers,
-      decisionApi: {
-        transport: "stdio",
-        command: "/opt/auto-mode-tests/decision-translator",
-        configPath: "/opt/auto-mode-tests/translator-config.json",
-        route: "default",
-        model: "translator-model",
-      },
+    decide: {
+      command: "/opt/auto-mode-tests/decide",
+      route: "sensenova",
     },
   };
 }
 
-test("drafts round-trip stdio provider configs with default HTTP fields", () => {
-  const draft = draftFromSettings(stdioSettingsDocument());
-  const config = draft.providers.decisionApi;
-  assert.equal(config.transport, "stdio");
-  assert.equal(config.command, "/opt/auto-mode-tests/decision-translator");
-  assert.equal(config.configPath, "/opt/auto-mode-tests/translator-config.json");
-  assert.equal(config.route, "default");
-  assert.equal(config.model, "translator-model");
-  assert.equal(config.baseUrl, defaultHttpProviderConfig("decision-api").baseUrl);
-  assert.equal(config.authHeader, defaultHttpProviderConfig("decision-api").authHeader);
+test("drafts round-trip the decide config unchanged", () => {
+  const draft = draftFromSettings(decideSettingsDocument());
+  assert.deepEqual(draft.decide, {
+    command: "/opt/auto-mode-tests/decide",
+    route: "sensenova",
+  });
 
   const parsed = parseSettingsDraft(draft);
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
-  const saved = parsed.values.providers.decisionApi;
-  assert.equal(saved.transport, "stdio");
-  if (saved.transport !== "stdio") return;
-  assert.equal(saved.command, "/opt/auto-mode-tests/decision-translator");
-  assert.equal(saved.configPath, "/opt/auto-mode-tests/translator-config.json");
-  assert.equal(saved.route, "default");
-  assert.equal(saved.model, "translator-model");
-  assert.equal(parsed.values.providers.sensenova.transport, "http");
-  if (parsed.values.providers.sensenova.transport === "http") {
-    assert.equal(
-      parsed.values.providers.sensenova.baseUrl,
-      defaultHttpProviderConfig("sensenova").baseUrl,
-    );
-  }
+  assert.deepEqual(parsed.values.decide, draft.decide);
 });
 
-test("switching transport preserves values on both sides", () => {
+test("an invalid decide config fails the schema gate", () => {
   const draft = draftFromSettings(DEFAULT_SETTINGS);
-  const config = draft.providers.decisionApi;
-  config.baseUrl = "https://example.test/v1";
-  config.endpointPath = "/decisions";
-  config.model = "http-model";
-  config.transport = "stdio";
-  config.command = "/opt/auto-mode-tests/decision-translator";
-  config.configPath = "/opt/auto-mode-tests/translator-config.json";
-  config.route = "default";
-
-  config.transport = "http";
-  assert.equal(config.baseUrl, "https://example.test/v1");
-  assert.equal(config.endpointPath, "/decisions");
-  assert.equal(config.model, "http-model");
-
-  config.transport = "stdio";
-  assert.equal(config.command, "/opt/auto-mode-tests/decision-translator");
-  assert.equal(config.configPath, "/opt/auto-mode-tests/translator-config.json");
-  assert.equal(config.route, "default");
-  assert.equal(config.model, "http-model");
-
-  const parsed = parseSettingsDraft(draft);
-  assert.equal(parsed.ok, true);
-  if (!parsed.ok) return;
-  const saved = parsed.values.providers.decisionApi;
-  assert.equal(saved.transport, "stdio");
-  if (saved.transport !== "stdio") return;
-  assert.equal(saved.command, "/opt/auto-mode-tests/decision-translator");
-  assert.equal(saved.route, "default");
-  assert.equal(saved.model, "http-model");
-});
-
-test("active stdio provider fields are validated with absolute paths", () => {
-  const draft = draftFromSettings({ ...DEFAULT_SETTINGS, activeProvider: "decision-api" });
-  const config = draft.providers.decisionApi;
-  config.transport = "stdio";
-  config.command = "decision-translator";
-  config.configPath = "relative/config.json";
-  config.route = "  ";
-  const result = parseSettingsDraft(draft);
-  assert.equal(result.ok, false);
-  if (!result.ok) {
-    assert.match(result.errors.providerCommand ?? "", /absolute path/);
-    assert.match(result.errors.providerConfigPath ?? "", /absolute path/);
-    assert.match(result.errors.providerRoute ?? "", /Route: enter/);
-  }
-});
-
-test("an empty stdio command reports a required-field error", () => {
-  const draft = draftFromSettings({ ...DEFAULT_SETTINGS, activeProvider: "decision-api" });
-  const config = draft.providers.decisionApi;
-  config.transport = "stdio";
-  config.command = "  ";
-  config.route = "default";
-  const result = parseSettingsDraft(draft);
-  assert.equal(result.ok, false);
-  if (!result.ok) assert.match(result.errors.providerCommand ?? "", /enter the absolute path/);
-});
-
-test("an invalid inactive stdio provider fails the schema gate", () => {
-  const draft = draftFromSettings(DEFAULT_SETTINGS);
-  draft.providers.parallel.transport = "stdio";
+  draft.decide = { command: "decide", route: "sensenova" };
   const result = parseSettingsDraft(draft);
   assert.equal(result.ok, false);
   if (!result.ok) assert.match(result.errors.document ?? "", /schema check/);
-});
-
-test("transport labels name both variants", () => {
-  assert.equal(transportLabel("http"), "HTTP API");
-  assert.equal(transportLabel("stdio"), "Stdio command");
 });
 
 test("client timestamps are explicit UTC", () => {
@@ -205,7 +109,8 @@ test("client timestamps are explicit UTC", () => {
 test("RPC names satisfy the installed Paseo runtime rule", () => {
   const contracts = [
     listDecisionsRpc,
-    testProviderRpc,
+    testDecideRpc,
+    decideRoutesRpc,
     statusRpc,
     clearPreapprovalsRpc,
   ];
@@ -214,7 +119,8 @@ test("RPC names satisfy the installed Paseo runtime rule", () => {
   }
   assert.deepEqual(contracts.map(contract => contract.name), [
     "auto-mode.list-decisions",
-    "auto-mode.test-provider",
+    "auto-mode.test-decide",
+    "auto-mode.decide-routes",
     "auto-mode.status",
     "auto-mode.clear-preapprovals",
   ]);

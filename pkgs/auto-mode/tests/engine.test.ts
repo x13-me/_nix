@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AutoModeEngine } from "../server/engine";
-import type { ClassifierRequest, ClassifierResult } from "../server/providers";
+import type { ClassifierRequest, ClassifierResult } from "../server/decide";
 import { DEFAULT_SETTINGS, type AutoModeSettings } from "../shared/settings";
 import {
   classifierResult,

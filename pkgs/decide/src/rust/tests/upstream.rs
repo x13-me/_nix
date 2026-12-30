@@ -6,7 +6,7 @@ mod common;
 
 use common::{
     chat_response, chat_response_raw_content, chat_response_rich, chat_route_json,
-    http_response, native_response, route_json, write_route_config, MockResponse, MockServer,
+    http_response, load_config, native_response, route_json, MockResponse, MockServer,
     Scratch,
 };
 use serde_json::{json, Value};
@@ -25,8 +25,7 @@ fn decide_ask(query: &str) -> Ask {
 }
 
 fn load(scratch: &Scratch, routes: &str) -> Config {
-    let path = write_route_config(scratch, &format!("{{\"routes\":{routes}}}"));
-    Config::load(&path).expect("config loads")
+    load_config(scratch, &format!("{{\"routes\":{routes}}}"))
 }
 
 fn decide_env(routes: &str, route: &str, ask: &Ask) -> Result<Envelope, Failure> {
@@ -666,8 +665,7 @@ fn stalled_upstream_times_out_as_upstream_error() {
         r#"{{"routes":{{"main":{{"upstream":"openai-chat","baseUrl":"{}","endpointPath":"/chat/completions","model":"test-model","credentialFile":"{key_path}","authHeader":"bearer","criteria":{{"allow":"a","challenge":"c","deny":"d","ask":"q"}},"timeoutMs":400,"maxRequestBytes":262144,"maxResponseBytes":262144}}}}}}"#,
         mock.url
     );
-    let config_path = write_route_config(&scratch, &routes);
-    let config = Config::load(&config_path).unwrap();
+    let config = load_config(&scratch, &routes);
     let err = upstream::decide(&config, "main", &decide_ask("q")).unwrap_err();
     assert_eq!(err.status(), STATUS_UPSTREAM);
     assert!(err.message().contains("timed out"), "got: {}", err.message());
@@ -704,8 +702,7 @@ fn request_over_the_cap_fails_locally_without_sending() {
         r#"{{"routes":{{"main":{{"upstream":"openai-chat","baseUrl":"{}","endpointPath":"/chat/completions","model":"test-model","credentialFile":"{key_path}","authHeader":"none","criteria":{{"allow":"a","challenge":"c","deny":"d","ask":"q"}},"timeoutMs":30000,"maxRequestBytes":1024,"maxResponseBytes":262144}}}}}}"#,
         mock.url
     );
-    let config_path = write_route_config(&scratch, &routes);
-    let config = Config::load(&config_path).unwrap();
+    let config = load_config(&scratch, &routes);
     let big_query = "x".repeat(2048);
     let err = upstream::decide(&config, "main", &decide_ask(&big_query)).unwrap_err();
     assert_eq!(err.status(), STATUS_LOCAL);
@@ -723,8 +720,7 @@ fn response_over_the_cap_is_an_upstream_error() {
         r#"{{"routes":{{"main":{{"upstream":"openai-chat","baseUrl":"{}","endpointPath":"/chat/completions","model":"test-model","credentialFile":"{key_path}","authHeader":"none","criteria":{{"allow":"a","challenge":"c","deny":"d","ask":"q"}},"timeoutMs":30000,"maxRequestBytes":262144,"maxResponseBytes":1024}}}}}}"#,
         mock.url
     );
-    let config_path = write_route_config(&scratch, &routes);
-    let config = Config::load(&config_path).unwrap();
+    let config = load_config(&scratch, &routes);
     let err = upstream::decide(&config, "main", &decide_ask("q")).unwrap_err();
     assert_eq!(err.status(), STATUS_UPSTREAM);
     assert!(err.message().contains("over the route cap"));
@@ -745,19 +741,17 @@ fn unknown_route_is_a_local_error_without_any_request() {
 fn bad_credential_file_is_a_local_auth_error() {
     let mock = MockServer::start(vec![]);
     let scratch = Scratch::new("bad-cred");
-    // credentialFile points at a missing file: config loads, decide fails.
+    // credentialFile points at a missing file: the route exists, decide fails.
     let routes = format!(
         "{{\"routes\":{{{}}}}}",
         chat_route_json("main", &mock.url, "bearer", "test-model")
     );
-    let config_path = write_route_config(&scratch, &routes);
-    // The credential path inside the config must point at a missing file.
-    let broken_content = std::fs::read_to_string(&config_path)
-        .expect("read config")
-        .replace("dummy.key", "missing.key");
-    let broken = scratch.path_str("routes-missing-key.json");
-    std::fs::write(&broken, broken_content).expect("write broken config");
-    let config = Config::load(&broken).unwrap();
+    let mut config = load_config(&scratch, &routes);
+    config
+        .routes
+        .get_mut("main")
+        .unwrap()
+        .credential_file = scratch.path_str("missing.key");
     let err = upstream::decide(&config, "main", &decide_ask("q")).unwrap_err();
     assert_eq!(err.status(), STATUS_LOCAL);
     assert!(err.message().contains("credential"));

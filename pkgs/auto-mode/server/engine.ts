@@ -15,7 +15,6 @@ import {
   CONTEXT_METADATA_KEY,
   MODE_METADATA_KEY,
   modeSchema,
-  providerConfigFor,
   type AutoModeMode,
   type AutoModeSettings,
 } from "../shared/settings";
@@ -32,10 +31,10 @@ import {
   type RequestFingerprint,
 } from "./policy";
 import {
-  classifyWithProvider,
+  classifyWithDecide,
   type ClassifierRequest,
   type ClassifierResult,
-} from "./providers";
+} from "./decide";
 import {
   isPreapprovalRequest,
   MCP_PREAPPROVAL_TOOL,
@@ -228,7 +227,7 @@ export class AutoModeEngine {
 
   constructor(options: AutoModeEngineOptions) {
     this.getSettings = options.getSettings;
-    this.classify = options.classify ?? classifyWithProvider;
+    this.classify = options.classify ?? classifyWithDecide;
     this.now = options.now ?? Date.now;
     this.id = options.id ?? randomUUID;
   }
@@ -1221,7 +1220,6 @@ export class AutoModeEngine {
   }
 
   private async recordAudit(options: AuditOptions): Promise<void> {
-    const providerConfig = providerConfigFor(options.settings);
     const entry: AuditEntry = {
       id: this.id(),
       timestamp: new Date(this.now()).toISOString(),
@@ -1233,12 +1231,7 @@ export class AutoModeEngine {
       source: truncate(redactText(options.source), 500),
       summary: truncate(redactText(options.summary), 600),
       justification: truncate(redactText(options.justification), 2000),
-      provider: options.result?.provider ?? (
-        options.source.startsWith("provider") ? options.settings.activeProvider : null
-      ),
-      model: options.result?.model ?? (
-        options.source.startsWith("provider") ? providerConfig.model : null
-      ),
+      model: options.result?.model ?? null,
       route: options.result?.route ?? null,
       upstream: options.result?.upstream ?? null,
       confidence: options.result?.confidence ?? null,

@@ -3,6 +3,7 @@
 // bound before the client connects, so readiness needs no sleeps, and
 // every assertion reads recorded requests, not timers.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
@@ -10,7 +11,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use serde::Deserialize;
 use serde_json::Value;
+
+use translator::config::{AuthHeader, Config, Criteria, Route};
 
 static COUNT: AtomicU32 = AtomicU32::new(0);
 
@@ -50,20 +54,83 @@ pub fn write_dummy_key(scratch: &Scratch) -> String {
     path.to_str().expect("utf-8 temp path").to_string()
 }
 
-/// Writes a route config pointing one route at `base_url` and returns its path.
-pub fn write_route_config(
-    scratch: &Scratch,
-    routes_json: &str,
-) -> String {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct TestCriteria {
+    allow: String,
+    challenge: String,
+    deny: String,
+    ask: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct TestRoute {
+    upstream: String,
+    base_url: String,
+    endpoint_path: String,
+    model: String,
+    credential_file: String,
+    auth_header: String,
+    criteria: TestCriteria,
+    timeout_ms: u64,
+    max_request_bytes: u64,
+    max_response_bytes: u64,
+}
+
+#[derive(Deserialize)]
+struct TestConfig {
+    routes: BTreeMap<String, TestRoute>,
+}
+
+/// Builds an in-memory Config from a `{"routes":{...}}` JSON document,
+/// substituting the dummy credential path. The binary's own routes are
+/// hard-coded; tests only exercise the upstream client against loopback mocks.
+pub fn load_config(scratch: &Scratch, document: &str) -> Config {
     let key_path = write_dummy_key(scratch);
-    let body = routes_json.replace("__KEY_FILE__", &key_path);
-    let path = scratch.dir.join("routes.json");
-    std::fs::write(&path, body).expect("write config");
-    path.to_str().expect("utf-8 temp path").to_string()
+    let body = document.replace("__KEY_FILE__", &key_path);
+    let parsed: TestConfig = serde_json::from_str(&body).expect("test config parses");
+    let routes: BTreeMap<String, Route> = parsed
+        .routes
+        .into_iter()
+        .map(|(name, route)| {
+            let auth_header = match route.auth_header.as_str() {
+                "bearer" => AuthHeader::Bearer,
+                "x-api-key" => AuthHeader::XApiKey,
+                "none" => AuthHeader::None,
+                other => panic!("unknown test auth header {other}"),
+            };
+            (
+                name,
+                Route {
+                    upstream: route.upstream,
+                    base_url: route.base_url,
+                    endpoint_path: route.endpoint_path,
+                    model: route.model,
+                    model_aliases: Vec::new(),
+                    credential_file: route.credential_file,
+                    auth_header,
+                    criteria: Criteria {
+                        allow: route.criteria.allow,
+                        challenge: route.criteria.challenge,
+                        deny: route.criteria.deny,
+                        ask: route.criteria.ask,
+                    },
+                    timeout_ms: route.timeout_ms,
+                    max_request_bytes: route.max_request_bytes,
+                    max_response_bytes: route.max_response_bytes,
+                },
+            )
+        })
+        .collect();
+    Config {
+        default_route: routes.keys().next().cloned().unwrap_or_default(),
+        routes,
+    }
 }
 
 /// One route as config JSON. The family is one of sensenova, parallel,
-/// decision-api or openai-chat; `endpoint` is the fixed endpointPath.
+/// subq, decision-api, openai-chat or nim; `endpoint` is the fixed endpointPath.
 pub fn route_json(name: &str, family: &str, base_url: &str, endpoint: &str, auth: &str, model: &str) -> String {
     format!(
         r#""{name}":{{"upstream":"{family}","baseUrl":"{base_url}","endpointPath":"{endpoint}","model":"{model}","credentialFile":"__KEY_FILE__","authHeader":"{auth}","criteria":{{"allow":"safe read-only commands","challenge":"writes outside the workspace","deny":"destructive commands","ask":"anything ambiguous"}},"timeoutMs":{timeout},"maxRequestBytes":{req_cap},"maxResponseBytes":{resp_cap}}}"#,
