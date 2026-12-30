@@ -38,7 +38,7 @@ in
           };
           hostname = lib.mkOption {
             type = lib.types.str;
-            default = "paseo.${config.networking.fqdn}";
+            default = "paseo.${config.networking.fqdnOrHostName}";
             description = "Public hostname the proxy activates on. Used both as the nginx vhost name and as the entry allowlisted in the daemon's Host check, so proxied WebSocket clients pass DNS-rebinding protection.";
           };
         };
