@@ -37,12 +37,15 @@ in
     };
     hostname = lib.mkOption {
       type = lib.types.str;
-      default = "esphome.${config.networking.fqdn}";
+      default = "esphome.${config.networking.fqdnOrHostName}";
       description = "Hostname the esphome proxy activates on. Used as the nginx vhost name.";
     };
   };
 
-  config = lib.mkIf (cfg.enable && proxy.enable) {
+  # The vhost uses ACME (enableACME, acmeRoot = null); only activate it when
+  # the host has accepted the CA's terms, so smoke-building this module alone
+  # doesn't trip NixOS's ACME assertions.
+  config = lib.mkIf (cfg.enable && proxy.enable && config.security.acme.acceptTerms) {
     networking.firewall.allowedTCPPorts = [ 443 ];
 
     services.nginx = {

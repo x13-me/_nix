@@ -38,7 +38,7 @@ in
           };
           hostname = lib.mkOption {
             type = lib.types.str;
-            default = "paseo.${config.networking.fqdn}";
+            default = "paseo.${config.networking.fqdnOrHostName}";
             description = "Public hostname the proxy activates on. Used both as the nginx vhost name and as the entry allowlisted in the daemon's Host check, so proxied WebSocket clients pass DNS-rebinding protection.";
           };
         };
@@ -46,7 +46,9 @@ in
     };
   };
 
-  config = lib.mkIf (cfg.enable && proxy.enable) {
+  # The vhost uses ACME; only activate it when the host has accepted the CA's
+  # terms, so smoke-building this module alone doesn't trip ACME assertions.
+  config = lib.mkIf (cfg.enable && proxy.enable && config.security.acme.acceptTerms) {
     networking = {
       firewall = {
         allowedTCPPorts = [ 443 ];
