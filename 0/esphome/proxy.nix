@@ -9,7 +9,18 @@
 let
   cfg = config.services.esphome;
   proxy = cfg.proxy;
-  vhost = proxy.hostname;
+  # `networking.fqdn` throws when neither `networking.domain` nor
+  # `networking.fqdn` is set. Resolve it defensively so importing this module
+  # without a configured domain does not break evaluation; the proxy simply
+  # stays inactive until a hostname is available.
+  fqdn = builtins.tryEval config.networking.fqdn;
+  vhost =
+    if proxy.hostname != null then
+      proxy.hostname
+    else if fqdn.success then
+      "esphome.${fqdn.value}"
+    else
+      null;
   allowRules = lib.concatMapStringsSep "\n" (
     cidr: "                allow ${cidr};"
   ) proxy.allowedClients;
@@ -36,13 +47,13 @@ in
       description = "nginx TLS proxy in front of the esphome service. Requires a DNS record for the configured hostname pointing at this host's LAN address and the ACME environment file; nginx retries cert issuance until both exist.";
     };
     hostname = lib.mkOption {
-      type = lib.types.str;
-      default = "esphome.${config.networking.fqdn}";
-      description = "Hostname the esphome proxy activates on. Used as the nginx vhost name.";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Hostname the esphome proxy activates on. Defaults to `esphome.<networking.fqdn>` when the FQDN can be determined; if null and no FQDN is configured, the proxy is disabled. Used as the nginx vhost name.";
     };
   };
 
-  config = lib.mkIf (cfg.enable && proxy.enable) {
+  config = lib.mkIf (cfg.enable && proxy.enable && vhost != null) {
     networking.firewall.allowedTCPPorts = [ 443 ];
 
     services.nginx = {

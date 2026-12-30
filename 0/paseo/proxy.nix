@@ -13,7 +13,18 @@ let
   ) proxy.allowedClients;
   cfg = config.services.paseo;
   proxy = cfg.proxy;
-  vhost = proxy.hostname;
+  # `networking.fqdn` throws when neither `networking.domain` nor
+  # `networking.fqdn` is set. Resolve it defensively so importing this module
+  # without a configured domain does not break evaluation; the proxy simply
+  # stays inactive until a hostname is available.
+  fqdn = builtins.tryEval config.networking.fqdn;
+  vhost =
+    if proxy.hostname != null then
+      proxy.hostname
+    else if fqdn.success then
+      "paseo.${fqdn.value}"
+    else
+      null;
 in
 {
   options = {
@@ -37,16 +48,16 @@ in
             description = "nginx TLS proxy in front of the daemon. Requires a DNS record for the configured hostname pointing at this host's LAN address and the ACME environment file; nginx retries cert issuance until both exist.";
           };
           hostname = lib.mkOption {
-            type = lib.types.str;
-            default = "paseo.${config.networking.fqdn}";
-            description = "Public hostname the proxy activates on. Used both as the nginx vhost name and as the entry allowlisted in the daemon's Host check, so proxied WebSocket clients pass DNS-rebinding protection.";
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "Public hostname the proxy activates on. Defaults to `paseo.<networking.fqdn>` when the FQDN can be determined; if null and no FQDN is configured, the proxy is disabled. Used both as the nginx vhost name and as the entry allowlisted in the daemon's Host check, so proxied WebSocket clients pass DNS-rebinding protection.";
           };
         };
       };
     };
   };
 
-  config = lib.mkIf (cfg.enable && proxy.enable) {
+  config = lib.mkIf (cfg.enable && proxy.enable && vhost != null) {
     networking = {
       firewall = {
         allowedTCPPorts = [ 443 ];
