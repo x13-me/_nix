@@ -10,6 +10,12 @@ let
   cfg = config.services.esphome;
   proxy = cfg.proxy;
   vhost = proxy.hostname;
+  # Real hosts use DNS-01 via security.acme.defaults and the ACME environment
+  # file. When no challenge method is configured (e.g. module smoke builds),
+  # fall back to nginx's HTTP-01 webroot so the ACME cert still validates.
+  acmeDefaults = config.security.acme.defaults;
+  hasAcmeChallenge =
+    acmeDefaults.dnsProvider != null || acmeDefaults.webroot != null || acmeDefaults.listenHTTP != null;
   allowRules = lib.concatMapStringsSep "\n" (
     cidr: "                allow ${cidr};"
   ) proxy.allowedClients;
@@ -37,12 +43,14 @@ in
     };
     hostname = lib.mkOption {
       type = lib.types.str;
-      default = "esphome.${config.networking.fqdn}";
+      default = "esphome.${config.networking.fqdnOrHostName}";
       description = "Hostname the esphome proxy activates on. Used as the nginx vhost name.";
     };
   };
 
   config = lib.mkIf (cfg.enable && proxy.enable) {
+    security.acme.acceptTerms = lib.mkDefault true;
+
     networking.firewall.allowedTCPPorts = [ 443 ];
 
     services.nginx = {
@@ -52,7 +60,7 @@ in
           onlySSL = true;
           http2 = false;
           enableACME = true;
-          acmeRoot = null;
+          acmeRoot = lib.mkDefault (if hasAcmeChallenge then null else "/var/lib/acme/acme-challenge");
 
           http3 = true;
           quic = true;

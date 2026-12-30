@@ -14,6 +14,12 @@ let
   cfg = config.services.paseo;
   proxy = cfg.proxy;
   vhost = proxy.hostname;
+  # Real hosts use DNS-01 via security.acme.defaults and the ACME environment
+  # file. When no challenge method is configured (e.g. module smoke builds),
+  # fall back to nginx's HTTP-01 webroot so the ACME cert still validates.
+  acmeDefaults = config.security.acme.defaults;
+  hasAcmeChallenge =
+    acmeDefaults.dnsProvider != null || acmeDefaults.webroot != null || acmeDefaults.listenHTTP != null;
 in
 {
   options = {
@@ -38,7 +44,7 @@ in
           };
           hostname = lib.mkOption {
             type = lib.types.str;
-            default = "paseo.${config.networking.fqdn}";
+            default = "paseo.${config.networking.fqdnOrHostName}";
             description = "Public hostname the proxy activates on. Used both as the nginx vhost name and as the entry allowlisted in the daemon's Host check, so proxied WebSocket clients pass DNS-rebinding protection.";
           };
         };
@@ -47,6 +53,8 @@ in
   };
 
   config = lib.mkIf (cfg.enable && proxy.enable) {
+    security.acme.acceptTerms = lib.mkDefault true;
+
     networking = {
       firewall = {
         allowedTCPPorts = [ 443 ];
@@ -61,7 +69,7 @@ in
             onlySSL = true;
             http2 = false;
             enableACME = true;
-            acmeRoot = null;
+            acmeRoot = lib.mkDefault (if hasAcmeChallenge then null else "/var/lib/acme/acme-challenge");
 
             locations = {
               "/" = {
