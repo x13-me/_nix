@@ -37,7 +37,7 @@ in
     };
     hostname = lib.mkOption {
       type = lib.types.str;
-      default = "esphome.${config.networking.fqdn}";
+      default = "esphome.${config.networking.fqdnOrHostName}";
       description = "Hostname the esphome proxy activates on. Used as the nginx vhost name.";
     };
   };
