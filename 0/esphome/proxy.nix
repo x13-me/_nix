@@ -42,7 +42,10 @@ in
     };
   };
 
-  config = lib.mkIf (cfg.enable && proxy.enable) {
+  # The vhost requires an ACME certificate (DNS-01 via the host's ACME
+  # defaults). Only instantiate it when the host has accepted the CA terms;
+  # otherwise isolated module evaluations would fail the ACME assertions.
+  config = lib.mkIf (cfg.enable && proxy.enable && config.security.acme.acceptTerms) {
     networking.firewall.allowedTCPPorts = [ 443 ];
 
     services.nginx = {
