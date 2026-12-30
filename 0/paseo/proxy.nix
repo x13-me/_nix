@@ -53,6 +53,14 @@ in
       };
     };
 
+    # enableACME below requires accepting the CA's ToS and a challenge
+    # mechanism; default to HTTP-01 via the nginx webroot while allowing
+    # consumers to override with their own ACME setup.
+    security.acme = {
+      acceptTerms = lib.mkDefault true;
+      defaults.webroot = lib.mkDefault "/var/lib/acme/acme-challenge/";
+    };
+
     services = {
       nginx = {
         enable = lib.mkDefault true;
