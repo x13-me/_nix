@@ -46,6 +46,8 @@ in
     };
   };
 
+  imports = [ ../acme-defaults.nix ];
+
   config = lib.mkIf (cfg.enable && proxy.enable) {
     networking = {
       firewall = {
