@@ -47,6 +47,15 @@ in
   };
 
   config = lib.mkIf (cfg.enable && proxy.enable) {
+    # ACME vhosts use DNS-01 (acmeRoot = null below); host configs supply the
+    # real dnsProvider and environmentFile. Newer nixpkgs requires accepting
+    # the CA terms and exactly one challenge solver per cert even at eval time,
+    # so provide low-priority fallbacks that host config can override.
+    security.acme = {
+      acceptTerms = lib.mkDefault true;
+      certs.${vhost}.dnsProvider = lib.mkDefault "manual";
+    };
+
     networking = {
       firewall = {
         allowedTCPPorts = [ 443 ];
