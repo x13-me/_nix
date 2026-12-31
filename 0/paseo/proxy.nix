@@ -47,6 +47,22 @@ in
   };
 
   config = lib.mkIf (cfg.enable && proxy.enable) {
+    # Newer nixpkgs asserts that ACME's ToS is accepted and that every cert
+    # has exactly one challenge mechanism. Default to HTTP-01 webroot unless
+    # the consumer configured a different challenge via security.acme.defaults.
+    security.acme = {
+      acceptTerms = lib.mkDefault true;
+      defaults.webroot = lib.mkDefault (
+        if
+          config.security.acme.defaults.dnsProvider == null
+          && config.security.acme.defaults.listenHTTP == null
+        then
+          "/var/lib/acme/acme-challenge"
+        else
+          null
+      );
+    };
+
     networking = {
       firewall = {
         allowedTCPPorts = [ 443 ];
