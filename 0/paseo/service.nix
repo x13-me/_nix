@@ -63,6 +63,11 @@ in
         path = "${pkgs.auto-mode}";
         enabled = true;
       };
+      plugins.nix-lsp = {
+        source = "directory";
+        path = "${pkgs.nix-lsp}";
+        enabled = true;
+      };
 
       version = 1;
     };
