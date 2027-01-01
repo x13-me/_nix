@@ -53,6 +53,7 @@ in
       users.users.user.group = "user";
       users.groups.user = {};
       nixpkgs.hostPlatform = "${SYSTEM}";
+      security.acme.acceptTerms = true;
     }
   ];
 }).config.system.build.toplevel
