@@ -24,7 +24,7 @@ in
   imports = [ ../x ];
 
   nixpkgs.overlays = [
-    (final: prev: {
+    (_final: _prev: {
       yubikey-touch-detector = ytd;
     })
   ];

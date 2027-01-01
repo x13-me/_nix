@@ -170,7 +170,7 @@
         ) { } pkgsFiles;
 
       # Overlay adding the shipped packages to nixpkgs.
-      overlay = final: prev: mkPackages prev prev.stdenv.hostPlatform.system;
+      overlay = _final: prev: mkPackages prev prev.stdenv.hostPlatform.system;
 
       # Module that only adds the shipped packages to nixpkgs, for consumers
       # who don't want the mega-module (nixosModules.default).
@@ -205,7 +205,7 @@
           # system and take the toplevel. The overlay module is skipped: it
           # only sets nixpkgs.overlays and produces a near-empty toplevel.
           moduleToplevels = nixpkgs.lib.mapAttrs (
-            name: module:
+            _name: module:
             import ./0/module-toplevel.nix {
               inherit module system nixpkgs;
             }

@@ -23,7 +23,7 @@ in
     # derivation and the flake's package output (built by CI) only accepts ones.
     nixpkgs.overlays = [
       (
-        final: prev:
+        _final: prev:
         let
           kernelPatches = import ./patches/orangepi5.nix { inherit (prev) lib; };
         in

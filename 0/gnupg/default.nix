@@ -6,7 +6,7 @@
 { ... }:
 {
   nixpkgs.overlays = [
-    (final: prev: {
+    (_final: prev: {
       gnupg = prev.gnupg.overrideAttrs (old: {
         patches = (old.patches or [ ]) ++ [ ./scd-zero-length-response.patch ];
       });

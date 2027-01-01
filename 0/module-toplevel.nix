@@ -5,7 +5,11 @@
 # The minimal config provides just enough to evaluate: a root filesystem,
 # a bootloader, and a normal user. Modules that are opt-in (lib.mkIf
 # cfg.enable) evaluate to empty configs and produce a minimal toplevel.
-{ module, system, nixpkgs }:
+{
+  module,
+  system,
+  nixpkgs,
+}:
 (nixpkgs.lib.nixosSystem {
   inherit system;
   modules = [
