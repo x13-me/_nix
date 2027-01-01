@@ -53,6 +53,19 @@ in
     {
       networking.firewall.allowedTCPPorts = [ 443 ];
 
+      # The vhost is LAN-only with just port 443 open, so ACME must use a
+      # DNS-01 challenge rather than HTTP-01 (hence acmeRoot = null above).
+      # Provide defaults so the module evaluates on its own; hosts can
+      # override the provider and credentials environment file through
+      # security.acme.certs.<hostname>.
+      security.acme = {
+        acceptTerms = lib.mkDefault true;
+        certs.${proxy.hostname} = {
+          dnsProvider = lib.mkDefault "cloudflare";
+          environmentFile = lib.mkDefault "/etc/acme.env";
+        };
+      };
+
       services.nginx = {
         enable = lib.mkDefault true;
         virtualHosts.${proxy.hostname} = {
