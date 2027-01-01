@@ -14,6 +14,13 @@ let
   cfg = config.services.paseo;
   inherit (cfg) proxy;
   vhost = proxy.hostname;
+  # `acmeRoot = null` inherits the challenge mechanism from
+  # `security.acme.defaults` on the host (e.g. DNS-01 via an environment file).
+  # Standalone/smoke-build configs don't set those, so fall back to a
+  # self-contained HTTP-01 webroot to satisfy nixpkgs' ACME assertions.
+  acmeDefaults = config.security.acme.defaults;
+  useWebrootFallback =
+    acmeDefaults.dnsProvider == null && acmeDefaults.webroot == null && acmeDefaults.listenHTTP == null;
 in
 {
   options = {
@@ -53,6 +60,8 @@ in
       };
     };
 
+    security.acme.acceptTerms = lib.mkDefault true;
+
     services = {
       nginx = {
         enable = lib.mkDefault true;
@@ -61,7 +70,7 @@ in
             onlySSL = true;
             http2 = false;
             enableACME = true;
-            acmeRoot = null;
+            acmeRoot = if useWebrootFallback then "/var/lib/acme/acme-challenge" else null;
 
             locations = {
               "/" = {

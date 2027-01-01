@@ -18,6 +18,13 @@ let
       "http://127.0.0.1:${toString cfg.remoteBuildPort}"
     else
       "http://unix:/run/esphome/esphome.sock";
+  # `acmeRoot = null` inherits the challenge mechanism from
+  # `security.acme.defaults` on the host (e.g. DNS-01 via an environment file).
+  # Standalone/smoke-build configs don't set those, so fall back to a
+  # self-contained HTTP-01 webroot to satisfy nixpkgs' ACME assertions.
+  acmeDefaults = config.security.acme.defaults;
+  useWebrootFallback =
+    acmeDefaults.dnsProvider == null && acmeDefaults.webroot == null && acmeDefaults.listenHTTP == null;
 in
 {
   options.services.esphome.proxy = {
@@ -45,6 +52,8 @@ in
   config = lib.mkIf (cfg.enable && proxy.enable) {
     networking.firewall.allowedTCPPorts = [ 443 ];
 
+    security.acme.acceptTerms = lib.mkDefault true;
+
     services.nginx = {
       enable = lib.mkDefault true;
       virtualHosts = {
@@ -52,7 +61,7 @@ in
           onlySSL = true;
           http2 = false;
           enableACME = true;
-          acmeRoot = null;
+          acmeRoot = if useWebrootFallback then "/var/lib/acme/acme-challenge" else null;
 
           http3 = true;
           quic = true;
