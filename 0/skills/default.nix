@@ -1,8 +1,5 @@
 {
-  _inputs,
-  config,
   lib,
-  pkgs,
   ...
 }:
 {

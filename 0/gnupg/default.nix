@@ -3,8 +3,7 @@
 # buffer and returns NULL, which leaves the pointer dangling for the caller's
 # cleanup free, so scdaemon aborts the second time it is freed. GnuPG 2.4.9
 # and current upstream master carry the same code.
-{ ... }:
-{
+_: {
   nixpkgs.overlays = [
     (_final: prev: {
       gnupg = prev.gnupg.overrideAttrs (old: {

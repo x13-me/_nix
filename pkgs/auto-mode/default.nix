@@ -4,8 +4,8 @@
 # needed at runtime.
 {
   pkgs,
-  system,
   lib,
+  ...
 }:
 let
   # Keep tests, validation reports and lockfile out of the plugin store path;

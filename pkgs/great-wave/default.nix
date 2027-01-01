@@ -6,8 +6,8 @@
 # the object page first. The fetched bytes are pinned by hash.
 {
   pkgs,
-  system,
   lib,
+  ...
 }:
 let
   width = 2355;

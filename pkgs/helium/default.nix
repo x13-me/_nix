@@ -4,7 +4,7 @@
 {
   pkgs,
   system,
-  lib,
+  ...
 }:
 let
   data = import ./versions.nix;

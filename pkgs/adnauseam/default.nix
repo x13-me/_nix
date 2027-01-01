@@ -2,8 +2,7 @@
 # x13-me/AdNauseam-nix-store.
 {
   pkgs,
-  system,
-  lib,
+  ...
 }:
 let
   version = "3.29.4";
