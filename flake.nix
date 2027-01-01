@@ -174,7 +174,7 @@
 
       # Module that only adds the shipped packages to nixpkgs, for consumers
       # who don't want the mega-module (nixosModules.default).
-      overlayModule = { ... }: {
+      overlayModule = _: {
         nixpkgs.overlays = [ overlay ];
       };
 
