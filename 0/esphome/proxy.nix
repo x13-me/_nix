@@ -43,6 +43,19 @@ in
   };
 
   config = lib.mkIf (cfg.enable && proxy.enable) {
+    # Newer nixpkgs requires accepting the CA's ToS and choosing exactly one
+    # challenge type per cert. These TLS-only vhosts leave `acmeRoot = null`
+    # and inherit the challenge from `security.acme.defaults`. Fall back to
+    # standalone HTTP-01 when no challenge is configured (e.g. module
+    # smoke-builds); a host using DNS-01 with an environment file sets
+    # `security.acme.defaults.dnsProvider` and suppresses this fallback.
+    security.acme = {
+      acceptTerms = lib.mkDefault true;
+      defaults.listenHTTP = lib.mkIf (
+        config.security.acme.defaults.dnsProvider == null && config.security.acme.defaults.webroot == null
+      ) ":80";
+    };
+
     networking.firewall.allowedTCPPorts = [ 443 ];
 
     services.nginx = {
