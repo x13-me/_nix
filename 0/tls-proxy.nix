@@ -57,7 +57,8 @@ in
       # DNS-01 challenge rather than HTTP-01 (hence acmeRoot = null above).
       # Provide defaults so the module evaluates on its own; hosts can
       # override the provider and credentials environment file through
-      # security.acme.certs.<hostname>.
+      # security.acme.certs.<hostname>. mkDefault (1000) beats nginx's
+      # acmeRoot = null nudge (mkOverride 2000) while staying overridable.
       security.acme = {
         acceptTerms = lib.mkDefault true;
         certs.${proxy.hostname} = {
