@@ -46,6 +46,8 @@ in
     };
   };
 
+  imports = [ (import ../acme-defaults.nix vhost "paseo") ];
+
   config = lib.mkIf (cfg.enable && proxy.enable) {
     networking = {
       firewall = {

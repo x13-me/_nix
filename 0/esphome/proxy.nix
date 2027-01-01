@@ -42,6 +42,8 @@ in
     };
   };
 
+  imports = [ (import ../acme-defaults.nix vhost "esphome") ];
+
   config = lib.mkIf (cfg.enable && proxy.enable) {
     networking.firewall.allowedTCPPorts = [ 443 ];
 
