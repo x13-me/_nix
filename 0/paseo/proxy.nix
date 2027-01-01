@@ -57,7 +57,7 @@ in
       acceptTerms = lib.mkDefault true;
       defaults.listenHTTP = lib.mkIf (
         config.security.acme.defaults.dnsProvider == null && config.security.acme.defaults.webroot == null
-      ) ":80";
+      ) (lib.mkDefault ":80");
     };
 
     networking = {
