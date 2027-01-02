@@ -59,6 +59,16 @@ let
       makeWrapper
       wrapGAppsHook3
     ];
+    # Upstream's bundled CAD rendering libraries (sexcrandr-lib) include
+    # optional device backends that reference GPU vendor runtimes and hwloc.
+    # They are loaded at runtime (the FHS root provides host drivers), not
+    # linked from nixpkgs, so leave these unresolved during auto-patchelf.
+    autoPatchelfIgnoreMissingDeps = [
+      "libhwloc.so.15"
+      "libcuda.so.1"
+      "libamdhip64.so.7"
+      "libze_loader.so.1"
+    ];
     dontWrapGApps = true;
     buildInputs = with pkgs; [
       alsa-lib
