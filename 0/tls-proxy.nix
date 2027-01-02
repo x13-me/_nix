@@ -53,13 +53,19 @@ in
     {
       networking.firewall.allowedTCPPorts = [ 443 ];
 
+      # The vhost enables ACME, so a standalone system importing this module
+      # needs the CA terms accepted. Keep it a default so hosts can opt out.
+      security.acme.acceptTerms = lib.mkDefault true;
+
       services.nginx = {
         enable = lib.mkDefault true;
         virtualHosts.${proxy.hostname} = {
           onlySSL = true;
           http2 = false;
+          # Keep nginx's default acmeRoot (/var/lib/acme/acme-challenge):
+          # acmeRoot = null leaves security.acme.certs without a challenge
+          # method and trips its "exactly one of ..." assertion.
           enableACME = true;
-          acmeRoot = null;
 
           locations."/" = {
             proxyPass = backend;
