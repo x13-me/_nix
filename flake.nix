@@ -71,7 +71,7 @@
     };
     solidcraft = {
       inputs.nixpkgs.follows = "nixpkgs-unstable";
-      url = "github:tangency-labs/solidcraft";
+      url = "github:tangency-labs/solidcraft?ref=v0.80.0";
     };
     vscode-server = {
       url = "github:nix-community/nixos-vscode-server";
