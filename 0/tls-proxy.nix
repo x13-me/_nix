@@ -53,6 +53,10 @@ in
     {
       networking.firewall.allowedTCPPorts = [ 443 ];
 
+      # The vhost enables ACME, so a standalone system importing this module
+      # needs the CA terms accepted. Keep it a default so hosts can opt out.
+      security.acme.acceptTerms = lib.mkDefault true;
+
       services.nginx = {
         enable = lib.mkDefault true;
         virtualHosts.${proxy.hostname} = {
