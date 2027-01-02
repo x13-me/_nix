@@ -200,25 +200,11 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           all = mkPackages pkgs system;
-
-          # Evaluate each module (except the bare overlay) in a minimal NixOS
-          # system and take the toplevel. The overlay module is skipped: it
-          # only sets nixpkgs.overlays and produces a near-empty toplevel.
-          moduleToplevels = nixpkgs.lib.mapAttrs (
-            _name: module:
-            import ./0/module-toplevel.nix {
-              inherit module system nixpkgs;
-            }
-          ) (nixpkgs.lib.filterAttrs (n: _: n != "overlay") allNixosModules);
         in
         all
         // {
           default = pkgs.linkFarm "${system}" (
-            (nixpkgs.lib.mapAttrsToList (name: path: { inherit name path; }) all)
-            ++ (nixpkgs.lib.mapAttrsToList (name: path: {
-              name = "module-${name}";
-              inherit path;
-            }) moduleToplevels)
+            nixpkgs.lib.mapAttrsToList (name: path: { inherit name path; }) all
           );
         }
       );
