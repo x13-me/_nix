@@ -40,6 +40,7 @@ in
   # vhostAttrs (e.g. http3/kTLS) and locationExtraConfig (extra proxy headers).
   mkProxyConfig =
     {
+      config,
       proxy,
       backend,
       vhostAttrs ? { },
@@ -49,8 +50,28 @@ in
       allowRules = lib.concatMapStringsSep "\n" (
         cidr: "                allow ${cidr};"
       ) proxy.allowedClients;
+
+      # nixpkgs 26.11+ requires each ACME cert to declare exactly one challenge
+      # method. The vhosts below use acmeRoot = null to inherit the method from
+      # security.acme.defaults (typically dnsProvider + environmentFile on a
+      # host). Standalone module builds have no such defaults, so fall back to
+      # webroot only when no other method is configured.
+      acme = config.security.acme;
+      cert = acme.certs.${proxy.hostname} or { };
+      hasAcmeMethod = builtins.any (x: x != null) [
+        acme.defaults.dnsProvider
+        acme.defaults.listenHTTP
+        (cert.dnsProvider or null)
+        (cert.listenHTTP or null)
+        (cert.s3Bucket or null)
+      ];
     in
     {
+      # mkDefault lets a host's own security.acme.defaults.webroot win.
+      security.acme.defaults.webroot = lib.mkIf (!hasAcmeMethod) (
+        lib.mkDefault "/var/lib/acme/acme-challenge"
+      );
+
       networking.firewall.allowedTCPPorts = [ 443 ];
 
       services.nginx = {

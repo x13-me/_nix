@@ -25,7 +25,7 @@ in
   };
 
   config = lib.mkIf (cfg.enable && proxy.enable) (mkProxyConfig {
-    inherit proxy backend;
+    inherit config proxy backend;
     vhostAttrs = {
       http3 = true;
       quic = true;

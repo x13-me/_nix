@@ -24,7 +24,7 @@ in
   config = lib.mkIf (cfg.enable && proxy.enable) (
     lib.mkMerge [
       (mkProxyConfig {
-        inherit proxy;
+        inherit config proxy;
         backend = "http://127.0.0.1:${toString cfg.port}";
       })
       {
