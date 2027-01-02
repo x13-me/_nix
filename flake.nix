@@ -211,6 +211,41 @@
 
       overlays.default = overlay;
 
+      legacyPackages = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          mkUpdater =
+            name:
+            pkgs.writeShellApplication {
+              inherit name;
+              runtimeInputs = with pkgs; [
+                bash
+                coreutils
+                curl
+                findutils
+                git
+                gnugrep
+                gnused
+                jq
+                nix
+              ];
+              text = ''
+                set +o nounset
+                set +o pipefail
+                ${builtins.readFile (./updaters + "/${name}.sh")}
+              '';
+              checkPhase = "true";
+            };
+        in
+        {
+          updaters = {
+            update-backplane = mkUpdater "update-backplane";
+            update-helium = mkUpdater "update-helium";
+          };
+        }
+      );
+
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt-tree);
     };
 }
