@@ -33,11 +33,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798772220,
-        "narHash": "sha256-Edv14ipDPN7SwHRiLc/9iFOshsM/J7XBfMT4QRRLDt0=",
+        "lastModified": 1798848376,
+        "narHash": "sha256-saForh6P2p17Q+x+rICbgnPZkdazjG/59PTdsASf6d8=",
         "owner": "atuinsh",
         "repo": "atuin",
-        "rev": "010560d8aa0733b1d65fc05f484a42e6eb7eb83a",
+        "rev": "0399b8a3bb2efcd232583c49b06a60dd04bbe90f",
         "type": "github"
       },
       "original": {
@@ -1012,11 +1012,11 @@
         "systems": "systems_5"
       },
       "locked": {
-        "lastModified": 1798844372,
-        "narHash": "sha256-l+uoCD07T3BociUE/av0tmcVpI1LlQnG7GO+CqV9gcw=",
+        "lastModified": 1798864769,
+        "narHash": "sha256-ygjrWxQIjEidjz32Qq0TxWfUe9ruGWd6bqTeHgVVre4=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "2b18df67545dc1a409c3628a53c099a379b6bf18",
+        "rev": "18a959686312afce076b426471ecb90424a7d4d4",
         "type": "github"
       },
       "original": {
@@ -1032,11 +1032,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798835154,
-        "narHash": "sha256-pixHEwuvZYfHcx/JNKluwEY5e1yboeE4hg+gmqMOLr0=",
+        "lastModified": 1798863536,
+        "narHash": "sha256-kQQxGtfYoCINLLgEFevLeOWgGL0RooohvY0VU+lBVQQ=",
         "owner": "getpaseo",
         "repo": "paseo",
-        "rev": "2336ddad4e7aef0c21d727e698ccf48deb291c78",
+        "rev": "3c082541ad56c183616f4d72f5bf4285cc0550e5",
         "type": "github"
       },
       "original": {
@@ -1224,15 +1224,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1798842401,
-        "narHash": "sha256-z2UJtsH1Y11xFped5ovrobwO7sYV0+l24tLy1qi0Zwk=",
+        "lastModified": 1798826207,
+        "narHash": "sha256-8noCCjiQUA28Z29GehXqgccqvuApkH4igtKH0YAMEcs=",
         "owner": "tangency-labs",
         "repo": "solidcraft",
-        "rev": "82100195edab0c3131aa90fa41b9a6c3fb0eb410",
+        "rev": "efcae7182fcf1421e9bd59774c076fd3cf5ff350",
         "type": "github"
       },
       "original": {
         "owner": "tangency-labs",
+        "ref": "release",
         "repo": "solidcraft",
         "type": "github"
       }
@@ -1392,11 +1393,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1798843074,
-        "narHash": "sha256-81SjtOjTRCD1QRrwFfrgMn23K42iXeGd0h0WRltf1Qw=",
+        "lastModified": 1798851609,
+        "narHash": "sha256-2/3hjoMbxOlu1HrqiQEM9G4iy+wgyrlCXHNtj0FItok=",
         "owner": "zed-industries",
         "repo": "zed",
-        "rev": "c9d6447b5ef5485e753e6dcce54ecea91f43e505",
+        "rev": "828f975dabea830742870fbd8e179ee4bf071a98",
         "type": "github"
       },
       "original": {
