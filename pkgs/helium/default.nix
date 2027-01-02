@@ -1,6 +1,3 @@
-# Helium browser packages, migrated from x13-me/helium-nix.
-# Versions/hashes live in ./versions.nix (bumped by
-# .github/scripts/update-helium.sh).
 {
   pkgs,
   system,

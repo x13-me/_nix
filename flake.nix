@@ -82,11 +82,7 @@
   };
 
   outputs =
-    {
-      self,
-      nixpkgs-unstable,
-      ...
-    }@inputs:
+    inputs:
     let
       nixpkgs = inputs."nixpkgs-26_11";
 

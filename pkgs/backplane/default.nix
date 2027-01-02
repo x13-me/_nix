@@ -1,8 +1,3 @@
-# Backplane prebuilt release repack (desktop, hub, helpers, embedded Chromium).
-# Versions/hashes live in ./versions.nix (bumped by
-# .github/scripts/updaters/update-backplane.sh). Upstream ships a native
-# tarball per release; this repackages it with autoPatchelf and an FHS root for
-# the KiCad runtime, mirroring backplane-flake's packaging.
 {
   pkgs,
   system,
