@@ -58,8 +58,10 @@ in
         virtualHosts.${proxy.hostname} = {
           onlySSL = true;
           http2 = false;
+          # Keep nginx's default acmeRoot (/var/lib/acme/acme-challenge):
+          # acmeRoot = null leaves security.acme.certs without a challenge
+          # method and trips its "exactly one of ..." assertion.
           enableACME = true;
-          acmeRoot = null;
 
           locations."/" = {
             proxyPass = backend;
