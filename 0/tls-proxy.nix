@@ -40,6 +40,7 @@ in
   # vhostAttrs (e.g. http3/kTLS) and locationExtraConfig (extra proxy headers).
   mkProxyConfig =
     {
+      config,
       proxy,
       backend,
       vhostAttrs ? { },
@@ -49,8 +50,37 @@ in
       allowRules = lib.concatMapStringsSep "\n" (
         cidr: "                allow ${cidr};"
       ) proxy.allowedClients;
+
+      # nixpkgs 26.11+ requires each ACME cert to declare exactly one challenge
+      # method. The vhosts below use acmeRoot = null to inherit the method from
+      # security.acme.defaults (typically dnsProvider + environmentFile on a
+      # host), while nginx nudges cert.webroot/dnsProvider to null. Standalone
+      # module builds have no such defaults, so give just this vhost's cert a
+      # webroot fallback when no other challenge method is configured. Setting
+      # it on the cert rather than security.acme.defaults avoids leaking a
+      # webroot into unrelated DNS-01 certs on the same host.
+      acme = config.security.acme;
+      cert = acme.certs.${proxy.hostname} or { };
+      hasAcmeMethod = builtins.any (x: x != null) [
+        acme.defaults.dnsProvider
+        acme.defaults.webroot
+        acme.defaults.listenHTTP
+        (acme.defaults.s3Bucket or null)
+        (cert.dnsProvider or null)
+        (cert.listenHTTP or null)
+        (cert.s3Bucket or null)
+      ];
     in
     {
+      # Keep acmeRoot = null's lower-priority nudge from leaving this cert
+      # without a challenge method; mkDefault stays overridable by the host.
+      security.acme.certs.${proxy.hostname}.webroot = lib.mkIf (!hasAcmeMethod) (
+        lib.mkDefault "/var/lib/acme/acme-challenge"
+      );
+
+      # Enabling ACME requires accepting the CA terms on standalone systems.
+      security.acme.acceptTerms = lib.mkDefault true;
+
       networking.firewall.allowedTCPPorts = [ 443 ];
 
       services.nginx = {
